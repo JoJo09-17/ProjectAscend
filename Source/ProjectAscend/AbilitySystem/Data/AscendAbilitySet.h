@@ -63,16 +63,19 @@ struct FAscendAbilitySet_AttributeInitializer
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(EditDefaultsOnly, Category = "Ascend|AbilitySet", meta = (Categories = "Attribute"))
+	UPROPERTY(EditAnywhere, Category = "Ascend|AbilitySet", meta = (Categories = "Attribute"))
 	FGameplayTag AttributeTag;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Ascend|AbilitySet")
+	// EditAnywhere, not EditDefaultsOnly: these values live inside an authored array on the data
+	// asset, and EditDefaultsOnly blocks editor scripts from retuning them (elemental energy sets
+	// Mana to 0 this way).
+	UPROPERTY(EditAnywhere, Category = "Ascend|AbilitySet")
 	float BaseValue = 0.0f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Ascend|AbilitySet")
+	UPROPERTY(EditAnywhere, Category = "Ascend|AbilitySet")
 	bool bOverrideCurrentValue = false;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Ascend|AbilitySet", meta = (EditCondition = "bOverrideCurrentValue"))
+	UPROPERTY(EditAnywhere, Category = "Ascend|AbilitySet", meta = (EditCondition = "bOverrideCurrentValue"))
 	float CurrentValue = 0.0f;
 };
 

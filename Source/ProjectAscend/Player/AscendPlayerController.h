@@ -68,6 +68,8 @@ public:
 
 private:
 	friend class FAscendMeleeSweepTest;
+	friend class FAscendFighterProfileTest;
+	friend class UAscendMeleeCombatComponent;
 	void PrepareAttackFacing(bool bContinueCombo = false);
 	void HandleRangedAttackFinished(bool bInterrupted);
 	void ExecuteQueuedRangedAttack();
@@ -80,16 +82,35 @@ private:
 	void HandleMappedButton(const FInputActionValue& Value, int32 Command, bool bGamepad, bool bPressed);
 	void HandleGamepadStick(const FInputActionValue& Value, bool bMove);
 	void HandleKeyboardActivity(const FInputActionValue& Value);
+	/** RT hold: starts and stops pulling nearby elemental energy orbs. */
+	void HandleEnergyAbsorbInput(const FInputActionValue& Value, bool bPressed);
 	FVector2D GamepadMoveValue = FVector2D::ZeroVector;
 	FVector2D GamepadSwitchValue = FVector2D::ZeroVector;
 	void ProcessGamepadInput(float DeltaTime);
 	void RefreshLockTarget(const FVector2D& SwitchDirection = FVector2D::ZeroVector);
+	/** Nearest live enemy inside a melee magnet cone, or null. Range comes from the profile. */
+	class AAscendEnemyCharacter* FindMagnetTarget(float Range, float HalfAngleDegrees) const;
+	/** True when an enemy can be snapped to: alive, inside range and not behind static geometry. */
+	bool IsMagnetCandidate(const class AAscendEnemyCharacter* Enemy, float Range) const;
+	/** Dashes the avatar to a standoff in front of the target over DashDuration seconds. */
+	void DashInFrontOfTarget(APawn* Avatar, const class AAscendEnemyCharacter* Target, float StopDistance, float DashDuration);
+	/**
+	 * Applies the dash picked by the last PrepareAttackFacing(). Called once the attack is running:
+	 * starting an attack stops movement and re-arms animation root motion, which would otherwise
+	 * consume the dash before it moves the character.
+	 */
+	void ApplyPendingMagnetDash();
 	void PerformGamepadDodge();
 	FVector GamepadDirectionToWorld(const FVector2D& Stick) const;
 	bool bUsingGamepad = false;
 	bool bTargetSwitchLatched = false;
 	double NextDodgeTime = 0.0;
 	TWeakObjectPtr<AAscendEnemyCharacter> LockedTarget;
+	/** Magnet target picked by PrepareAttackFacing() and consumed by ApplyPendingMagnetDash(). */
+	TWeakObjectPtr<AAscendEnemyCharacter> PendingMagnetTarget;
+	float PendingMagnetRange = 0.f;
+	float PendingMagnetStopDistance = 0.f;
+	float PendingMagnetDashDuration = 0.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Ascend|Gamepad", meta = (ClampMin = "100.0"))
 	float LockRange = 2000.0f;
 	/** A nearer target must beat the current one by this many units to avoid target flicker. */

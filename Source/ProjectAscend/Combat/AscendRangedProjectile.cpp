@@ -9,6 +9,7 @@
 #include "AscendGameplayTags.h"
 #include "Combat/AscendRangedDamageEffect.h"
 #include "Combat/AscendMeleeCombatComponent.h"
+#include "Combat/AscendCombatFeedbackComponent.h"
 #include "Character/Base/AscendCharacterBase.h"
 #include "Net/UnrealNetwork.h"
 #include "Character/Enemy/AscendEnemyCharacter.h"
@@ -181,6 +182,11 @@ void AAscendRangedProjectile::ApplyDamageTo(AActor* Target,const FHitResult* Imp
 				const float HealthBefore = TargetASC->GetNumericAttribute(UAscendAttributeSet::GetHealthAttribute());
 				SpecASC->ApplyGameplayEffectSpecToTarget(*DamageSpec.Data.Get(), TargetASC);
 				const float HealthAfter = TargetASC->GetNumericAttribute(UAscendAttributeSet::GetHealthAttribute());
+				// The shooter's own camera and gamepad react to a confirmed hit.
+				if (const auto* Shooter = Cast<AAscendCharacterBase>(GetOwner()))
+				{
+					if (Shooter->CombatFeedback) { Shooter->CombatFeedback->PlayHitLanded(Target->GetActorLocation() - Shooter->GetActorLocation()); }
+				}
 				UE_LOG(LogTemp, Display, TEXT("[AscendCombat] Applied %.1f damage to %s: health %.1f -> %.1f"),
 					Damage, *Target->GetName(), HealthBefore, HealthAfter);
 				return;

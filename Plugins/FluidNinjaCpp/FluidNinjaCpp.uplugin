@@ -1,0 +1,15 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1-migration",
+  "FriendlyName": "FluidNinja C++ Runtime",
+  "Description": "Native FluidNinja runtime. Assets retain /Game/FluidNinjaLive paths. Full parity remains under validation.",
+  "Category": "FX",
+  "CanContainContent": false,
+  "Modules": [{"Name": "FluidNinjaCpp", "Type": "Runtime", "LoadingPhase": "Default"}],
+  "Plugins": [
+    {"Name": "Niagara", "Enabled": true},
+    {"Name": "NiagaraFluids", "Enabled": true},
+    {"Name": "ChaosVehiclesPlugin", "Enabled": true}
+  ]
+}

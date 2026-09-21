@@ -16,6 +16,8 @@ class PROJECTASCEND_API UAscendImpactFXProfile : public UDataAsset
  GENERATED_BODY()
 public:
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="VFX") TObjectPtr<UNiagaraSystem> NiagaraSystem;
+ // Skeletal Mesh data interface user parameter; None disables the override.
+ UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="VFX|Skeleton") FName NiagaraSkeletalMeshParameter = TEXT("User.Skeletal Mesh Reader");
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="VFX|Direction") FName NiagaraDirectionParameter = TEXT("User.ProjectileDirection");
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="VFX|Direction") bool bNiagaraDirectionInLocalSpace = false;
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="VFX") TObjectPtr<UParticleSystem> ParticleSystem;

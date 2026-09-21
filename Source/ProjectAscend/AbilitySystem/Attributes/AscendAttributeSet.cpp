@@ -2,6 +2,7 @@
 
 #include "Character/Base/AscendCharacterBase.h"
 #include "Character/Enemy/AscendEnemyCharacter.h"
+#include "Combat/AscendCombatFeedbackComponent.h"
 #include "GameplayEffectExtension.h"
 #include "AscendGameplayTags.h"
 
@@ -11,7 +12,9 @@ UAscendAttributeSet::UAscendAttributeSet()
 {
 	InitHealth(100.0f);
 	InitMaxHealth(100.0f);
-	InitMana(100.0f);
+	// Mana is the elemental energy gauge shown as the blue bar: it starts empty and is filled by
+	// absorbing the orbs enemies drop, which is also what pays for skill costs such as LeapSlam.
+	InitMana(0.0f);
 	InitMaxMana(100.0f);
 	InitAttackSpeed(1.0f);
 	InitDamage(0.0f);
@@ -188,6 +191,16 @@ void UAscendAttributeSet::HandleIncomingDamageAttribute(const FAscendAttributeSe
 	const float NewHealth = PreviousHealth - LocalDamageDone;
 	SetHealth(FMath::Clamp(NewHealth, 0.0f, GetMaxHealth()));
 	HandleZeroHealthReached(ExecutionData, PreviousHealth);
+	if (PreviousHealth > GetHealth())
+	{
+		// Camera shake and gamepad rumble belong to the victim's local player, whichever
+		// source produced the damage (melee, projectile, or a future effect).
+		if (const AAscendCharacterBase* Victim = Cast<AAscendCharacterBase>(ExecutionData.TargetActor); Victim && Victim->CombatFeedback)
+		{
+			const AActor* Attacker = ExecutionData.Context.GetEffectCauser() ? ExecutionData.Context.GetEffectCauser() : ExecutionData.SourceActor.Get();
+			Victim->CombatFeedback->PlayDamageTaken(Attacker ? Victim->GetActorLocation() - Attacker->GetActorLocation() : FVector::ZeroVector);
+		}
+	}
 	if (PreviousHealth > GetHealth() && GetHealth() > 0.f)
 	{
 		if (auto* Enemy = Cast<AAscendEnemyCharacter>(ExecutionData.TargetActor))
@@ -232,6 +245,7 @@ void UAscendAttributeSet::HandleZeroHealthReached(
 
 	if (AAscendCharacterBase* TargetCharacter = Cast<AAscendCharacterBase>(ExecutionData.TargetActor))
 	{
+		if (TargetCharacter->CombatFeedback) { TargetCharacter->CombatFeedback->PlayDeath(); }
 		TargetCharacter->HandleOutOfHealth(ExecutionData);
 	}
 }

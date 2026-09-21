@@ -10,6 +10,8 @@
 #include "GameplayEffect.h"
 #include "AscendGameplayTags.h"
 #include "Combat/AscendMeleeCombatComponent.h"
+#include "Combat/AscendCombatFeedbackComponent.h"
+#include "Energy/AscendEnergyComponent.h"
 #include "Materials/AscendMaterialControllerComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -106,6 +108,38 @@ void AAscendCharacterBase::SpawnRangedProjectile(const FAscendRangedAttack& Atta
 	}
 }
 
+int32 AAscendCharacterBase::ResolveDodgeClipIndex(const FVector& WorldDirection) const
+{
+	// Authored order: back, back-left, left, front-left, front, front-right, right, back-right,
+	// so forward sits at index 4 and both wrap ends land on back.
+	float Angle = 0.f;
+	if (!WorldDirection.IsNearlyZero())
+	{
+		const FVector Local = GetActorTransform().InverseTransformVectorNoScale(WorldDirection.GetSafeNormal2D());
+		Angle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X));
+	}
+	return FMath::RoundToInt(Angle / 45.f) + 4;
+}
+
+bool AAscendCharacterBase::PlayDodgeAnimation(const FVector& WorldDirection)
+{
+	const UAscendMeleeProfile* CombatProfile = MeleeCombat ? MeleeCombat->Profile.Get() : nullptr;
+	if (!CombatProfile || CombatProfile->Dodge.Directional.IsEmpty()) { return false; }
+	const TArray<TObjectPtr<UAnimMontage>>& Clips = CombatProfile->Dodge.Directional;
+	const int32 Index = ResolveDodgeClipIndex(WorldDirection);
+	const int32 Wrapped = ((Index % Clips.Num()) + Clips.Num()) % Clips.Num();
+	UAnimMontage* Montage = Clips.IsValidIndex(Index) ? Clips[Index].Get() : Clips[Wrapped].Get();
+	UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (!Montage || !Anim) { return false; }
+	// Displacement comes from the controller's root motion source, so the clip only supplies
+	// the pose; a short blend keeps the dodge reading as a dodge instead of a slide.
+	FAlphaBlendArgs BlendIn;
+	BlendIn.BlendTime = FMath::Max(CombatProfile->Dodge.BlendInTime, 0.f);
+	BlendIn.BlendOption = EAlphaBlendOption::HermiteCubic;
+	Anim->Montage_PlayWithBlendIn(Montage, BlendIn, FMath::Max(CombatProfile->Dodge.PlayRate, 0.1f));
+	return true;
+}
+
 void AAscendCharacterBase::ReleaseRangedShot(UAnimSequenceBase* Animation)
 {
 	if (!IsRangedAttacking() || Animation != ActiveRangedMontage.Get() || bRangedShotReleased || IsDead()) { return; }
@@ -139,7 +173,9 @@ AAscendCharacterBase::AAscendCharacterBase(const FObjectInitializer& ObjectIniti
 {
 	PrimaryActorTick.bCanEverTick = false;
 	MeleeCombat = CreateDefaultSubobject<UAscendMeleeCombatComponent>(TEXT("MeleeCombat"));
+	CombatFeedback = CreateDefaultSubobject<UAscendCombatFeedbackComponent>(TEXT("CombatFeedback"));
 	MaterialController = CreateDefaultSubobject<UAscendMaterialControllerComponent>(TEXT("MaterialController"));
+	Energy = CreateDefaultSubobject<UAscendEnergyComponent>(TEXT("Energy"));
 }
 
 UAbilitySystemComponent* AAscendCharacterBase::GetAbilitySystemComponent() const
@@ -278,6 +314,13 @@ void AAscendCharacterBase::HandleDeathStarted()
 	}
 	ActiveRangedMontage.Reset();
 	if (MeleeCombat) { MeleeCombat->CancelAttack(); }
+	// Drops happen at the very start of death so the orbs are already on the floor while the death
+	// animation plays; the component owns the profile so a kill drops nothing unless it is enabled.
+	if (Energy)
+	{
+		Energy->SetAbsorbing(false);
+		Energy->DropEnergy();
+	}
 }
 
 void AAscendCharacterBase::HandleDeathFinished()

@@ -9,7 +9,9 @@
 
 class UAscendAbilitySet;
 class UAscendMeleeCombatComponent;
+class UAscendCombatFeedbackComponent;
 class UAscendMaterialControllerComponent;
+class UAscendEnergyComponent;
 
 /** Broadcast when a character dies. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCharacterDied, AAscendCharacterBase*, Victim);
@@ -35,8 +37,11 @@ public:
 	/** Plays the configured ranged attack; returns false while a previous shot is animating. */
 	bool PlayRangedAttackAnimation(bool bHeavy = false, float ChargeAlpha = 0.f, bool bContinueCombo = false);
 	bool CanAdvanceRangedCombo() const { return IsRangedAttacking() && !bRangedHeavyAttack && bRangedShotReleased && bRangedComboWindowOpen; }
-	void ReleaseRangedShot(class UAnimSequenceBase* Animation);
-	void SetRangedComboWindow(class UAnimSequenceBase* Animation, bool bOpen);
+	/** Plays the profile's dodge clip for a world direction. False when no dodge is authored. */
+	UFUNCTION(BlueprintCallable, Category="Combat") bool PlayDodgeAnimation(const FVector& WorldDirection);
+	/** Index into FAscendDodgeClips::Directional for a world direction: 0 = back, 4 = front. */
+	UFUNCTION(BlueprintPure, Category="Combat") int32 ResolveDodgeClipIndex(const FVector& WorldDirection) const;
+	void ReleaseRangedShot(class UAnimSequenceBase* Animation);	void SetRangedComboWindow(class UAnimSequenceBase* Animation, bool bOpen);
 	bool IsActiveRangedMontageInstance(int32 InstanceID) const { return IsRangedAttacking() && InstanceID == ActiveRangedMontageInstanceID; }
 	UFUNCTION(BlueprintPure, Category="Combat") float GetCombatAttackSpeed() const;
 	/** Cancels a normal attack for dodge, but refuses to cancel heavy attacks. */
@@ -51,8 +56,16 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat")
 	TObjectPtr<UAscendMeleeCombatComponent> MeleeCombat;
 
+	/** Camera shake and gamepad rumble for this character when it is locally controlled. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat")
+	TObjectPtr<UAscendCombatFeedbackComponent> CombatFeedback;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Materials")
 	TObjectPtr<UAscendMaterialControllerComponent> MaterialController;
+
+	/** Elemental energy: enemies drop orbs on death, players pull them in while absorbing. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Energy")
+	TObjectPtr<UAscendEnergyComponent> Energy;
 
 	/** Broadcasts when this character dies. Use for quest systems, AI awareness, and UI updates. */
 	UPROPERTY(BlueprintAssignable, Category = "Combat")

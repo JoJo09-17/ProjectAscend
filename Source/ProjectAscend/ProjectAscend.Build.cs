@@ -48,6 +48,7 @@ public class ProjectAscend : ModuleRules
 			new string[] {
 				"InputCore",
 				"RenderCore",
+				"FluidNinjaCpp",
 				"DeveloperSettings",
 				"Projects",
 				"AnimGraphRuntime",
@@ -61,7 +62,7 @@ public class ProjectAscend : ModuleRules
 		);
 		if (Target.bBuildEditor)
 		{
-			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "AnimGraph", "BlueprintGraph", "AnimationBlueprintLibrary" });
+			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "EditorSubsystem", "AnimGraph", "BlueprintGraph", "AnimationBlueprintLibrary", "NiagaraEditor" });
 		}
 	}
 }

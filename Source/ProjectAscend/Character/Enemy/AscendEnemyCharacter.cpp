@@ -1,4 +1,5 @@
 #include "Character/Enemy/AscendEnemyCharacter.h"
+#include "Effects/AscendNinjaCanvasBindingComponent.h"
 #include "AI/AscendEnemyAIController.h"
 #include "Character/Player/AscendPlayerState.h"
 #include "AbilitySystem/AscendAbilitySystemComponent.h"
@@ -12,13 +13,15 @@
 #include "Engine/SkeletalMesh.h"
 #include "Combat/AscendRangedProjectile.h"
 #include "Combat/AscendImpactFXProfile.h"
+#include "Materials/AscendMaterialController.h"
+#include "Materials/AscendMaterialControllerComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 
 EAscendEnemyCombatStyle AAscendEnemyCharacter::GetCombatStyle() const
 {
 	if (MeleeCombat && MeleeCombat->Profile)
 	{
-		return MeleeCombat->Profile->CombatStyle == EAscendCombatProfileStyle::Saber
+		return UAscendMeleeProfile::IsMeleeStyle(MeleeCombat->Profile->CombatStyle)
 			? EAscendEnemyCombatStyle::Melee : EAscendEnemyCombatStyle::Ranged;
 	}
 	return CombatStyle;
@@ -26,6 +29,7 @@ EAscendEnemyCombatStyle AAscendEnemyCharacter::GetCombatStyle() const
 
 AAscendEnemyCharacter::AAscendEnemyCharacter()
 {
+	CreateDefaultSubobject<UAscendNinjaCanvasBindingComponent>(TEXT("NinjaCanvasBinding"));
 	AbilitySystemComponent = CreateDefaultSubobject<UAscendAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	AIControllerClass = AAscendEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
@@ -149,6 +153,9 @@ void AAscendEnemyCharacter::MulticastHitReaction_Implementation(UAnimMontage* Mo
   MeleeCombat->UnlockAttackMovement();
  });
  Anim->Montage_SetEndDelegate(EndDelegate, Montage);
+ // The hit material rides the reaction, so it starts on every machine that sees the montage,
+ // exactly when the montage actually plays.
+ PlayHitReactionMaterial();
  UE_LOG(LogTemp, Display, TEXT("[AscendHitReaction] %s played %s."), *GetName(), *Montage->GetName());
 }
 
@@ -159,7 +166,36 @@ void AAscendEnemyCharacter::HandleDeathStarted()
  HitMontageInstanceID = INDEX_NONE;
  if (UAnimInstance* Anim = GetMesh()->GetAnimInstance(); Anim && Hit) { Anim->Montage_Stop(0.f, Hit); }
  if (MeleeCombat) { MeleeCombat->UnlockAttackMovement(); }
+ // A corpse does not keep a hit flash; the death presentation owns the materials from here.
+ ClearHitReactionMaterial();
  Super::HandleDeathStarted();
+}
+
+int32 AAscendEnemyCharacter::PlayHitReactionMaterial()
+{
+ if (IsDead() || !MaterialController) { return 0; }
+ UAscendMaterialController* HitReactionLayer = MeleeCombat && MeleeCombat->Profile ? MeleeCombat->Profile->HitReactionMaterial.Get() : nullptr;
+ if (!HitReactionLayer) { return 0; }
+ // Replace our own previous layer instead of stacking one per hit, so rapid hits restart the
+ // effect rather than compounding it. Layers owned by other systems are left alone.
+ if (HitReactionMaterialHandle != 0)
+ {
+  MaterialController->RemoveController(HitReactionMaterialHandle);
+  HitReactionMaterialHandle = 0;
+ }
+ HitReactionMaterialHandle = MaterialController->ApplyController(HitReactionLayer);
+ if (HitReactionMaterialHandle == 0)
+ {
+  UE_LOG(LogTemp, Warning, TEXT("[AscendHitReaction] %s could not play %s: no material slot exposes its parameters."), *GetName(), *HitReactionLayer->GetName());
+ }
+ return HitReactionMaterialHandle;
+}
+
+void AAscendEnemyCharacter::ClearHitReactionMaterial()
+{
+ if (HitReactionMaterialHandle == 0) { return; }
+ if (MaterialController) { MaterialController->RemoveController(HitReactionMaterialHandle); }
+ HitReactionMaterialHandle = 0;
 }
 
 void AAscendEnemyCharacter::EmitHitEffects(UAnimSequenceBase* Animation,int32 InstanceID,UAscendImpactFXProfile* Override,bool bVFX,bool bDecal)

@@ -1,0 +1,11 @@
+# 本机配置：内含明文 API Key，不要提交
+settings.json
+settings.local.json
+.abw-*.json
+
+# 测试产物
+tests_shots/
+__pycache__/
+*.pyc
+_test.log
+_trace.log

@@ -106,10 +106,10 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 		Combat->LockAttackMovement();
 		TestFalse(TEXT("Dodge refuses to cancel melee heavy attack"), Actor->TryInterruptNormalAttack());
 		Combat->bHeavyRequested = false;
-		Combat->bQueuedLight = true;
+		Combat->bQueuedFollowUp = true;
 		TestTrue(TEXT("Dodge can cancel melee normal attack"), Actor->TryInterruptNormalAttack());
 		TestFalse(TEXT("Dodge removes melee attack state"), Combat->IsAttacking());
-		TestFalse(TEXT("Dodge clears buffered melee follow-up attack"), Combat->bQueuedLight);
+		TestFalse(TEXT("Dodge clears buffered melee follow-up attack"), Combat->bQueuedFollowUp);
 		TestTrue(TEXT("Dodge releases melee lock before applying movement"), Movement->MovementMode == MOVE_Walking);
 	}
 	AAscendPlayerController* Controller = World->SpawnActor<AAscendPlayerController>();
@@ -278,6 +278,204 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Attack root motion moves the capsule instead of only the mesh"), FVector::Dist2D(BeforeRootMotion, Source->GetActorLocation()) > 50.f);
 		Source->MeleeCombat->UnlockAttackMovement();
 	}
+	// Real melee ability: early input must advance at the strike boundary while
+	// the same ability/lock survives, and retired montage callbacks stay harmless.
+	UAscendMeleeProfile* SaberProfile = LoadObject<UAscendMeleeProfile>(nullptr, TEXT("/Game/Combat/Melee/Profiles/DA_Saber_Manny.DA_Saber_Manny"));
+	TestTrue(TEXT("Saber has four authored combo stages"), SaberProfile && SaberProfile->LightAttacks.Num() == 4);
+	if (SaberProfile && SaberProfile->LightAttacks.Num() == 4 && MannyMesh && MannyAnimClass)
+	{
+		AAscendEnemyCharacter* Fighter = World->SpawnActor<AAscendEnemyCharacter>(FVector(-5000,0,500), FRotator::ZeroRotator);
+		auto* Combat = Fighter->MeleeCombat.Get();
+		Combat->Character = Fighter;
+		Fighter->GetMesh()->SetSkeletalMesh(MannyMesh);
+		Fighter->GetMesh()->SetAnimInstanceClass(MannyAnimClass);
+		Combat->Profile = DuplicateObject<UAscendMeleeProfile>(SaberProfile, Fighter);
+		Combat->CreateWeapon();
+		auto* AuthoredSword = Cast<UStaticMeshComponent>(Combat->WeaponVisual);
+		TestTrue(TEXT("Saber equips the pack sword instead of the procedural fallback"), AuthoredSword && SaberProfile->WeaponAttachments.Num() == 1 && AuthoredSword->GetStaticMesh() == SaberProfile->WeaponAttachments[0].StaticMesh);
+		if (AuthoredSword)
+		{
+			const FTransform Blade = Combat->GetBladeTransform();
+			TestTrue(TEXT("Blade collision follows the sword's authored long axis"), Blade.GetRotation().GetAxisX().Equals(AuthoredSword->GetComponentQuat().GetAxisY(), .001f));
+			TestTrue(TEXT("Blade center matches the visual blade"), Blade.GetLocation().Equals(AuthoredSword->GetComponentTransform().TransformPosition(FVector(0,90,0)), .01f));
+		}
+		Fighter->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		Fighter->GetAbilitySystemComponent()->InitAbilityActorInfo(Fighter, Fighter);
+		TestTrue(TEXT("Real Saber ability activates"), Combat->RequestAttack());
+		UAscendMeleeAbility* ComboAbility = Combat->ActiveAbility.Get();
+		UAnimInstance* Anim = Fighter->GetMesh()->GetAnimInstance();
+		for (int32 Stage = 0; ComboAbility && Stage < 4; ++Stage)
+		{
+			UAnimMontage* OldMontage = Combat->CurrentAttack.Montage;
+			TestEqual(TEXT("Correct melee stage plays"), OldMontage, SaberProfile->LightAttacks[Stage].Montage.Get());
+			TestTrue(TEXT("Front-loaded repeated presses are buffered"), Combat->RequestAttack() && Combat->RequestAttack());
+			Combat->TryAdvanceCombo();
+			TestEqual(TEXT("Early input does not skip the strike"), Combat->CurrentAttack.Montage.Get(), OldMontage);
+			FAnimMontageInstance* OldInstance = Anim->GetActiveInstanceForMontage(OldMontage);
+			TestNotNull(TEXT("Melee montage instance is active"), OldInstance);
+			if (!OldInstance) { break; }
+			const float OpenTime = Combat->GetComboTransitionTime();
+			TestTrue(TEXT("Combo opens well before the full recovery ends"), OpenTime < OldMontage->GetPlayLength() * .5f);
+			OldInstance->SetPosition(OpenTime + .01f);
+			Combat->TryAdvanceCombo();
+			TestEqual(TEXT("Combo immediately replaces recovery with next montage"), Combat->CurrentAttack.Montage.Get(), SaberProfile->LightAttacks[(Stage + 1) % 4].Montage.Get());
+			TestTrue(TEXT("Combo preserves active ability and movement lock"), Combat->ActiveAbility.Get() == ComboAbility && Combat->IsAttackMovementLocked());
+			TestFalse(TEXT("One buffered press cannot trigger multiple stages"), Combat->bQueuedFollowUp);
+			TestFalse(TEXT("Retired montage cannot end the new ability"), OldInstance->OnMontageEnded.IsBound() || OldInstance->OnMontageBlendingOutStarted.IsBound());
+		}
+		if (Combat->IsAttacking())
+		{
+			UAnimMontage* Current = Combat->CurrentAttack.Montage;
+			Combat->RequestAttack();
+			Combat->QueuedFollowUpExpiresAt = World->GetTimeSeconds() - .01;
+			Anim->Montage_SetPosition(Current, Combat->GetComboTransitionTime() + .01f);
+			Combat->TryAdvanceCombo();
+			TestEqual(TEXT("Expired input does not cause an unwanted follow-up"), Combat->CurrentAttack.Montage.Get(), Current);
+			Combat->RequestAttack();
+			TestTrue(TEXT("Dodge cancels a real buffered melee combo"), Fighter->TryInterruptNormalAttack());
+			TestFalse(TEXT("Dodge clears ability, buffer and movement lock"), Combat->IsAttacking() || Combat->bQueuedFollowUp || Combat->IsAttackMovementLocked());
+		}
+		// A stage whose window opens later than the buffer duration must still deliver
+		// the press: the buffer is re-armed until that window opens.
+		TestTrue(TEXT("A new swing starts after the dodge"), Combat->RequestAttack());
+		if (Combat->IsAttacking())
+		{
+			const float SavedBufferDuration = Combat->Profile->MeleeInputBufferDuration;
+			Combat->Profile->MeleeInputBufferDuration = .05f; // Deliberately shorter than the wind-up.
+			UAnimMontage* SlowStage = Combat->CurrentAttack.Montage;
+			const float SlowOpenTime = Combat->GetComboTransitionTime();
+			Anim->Montage_SetPosition(SlowStage, FMath::Max(SlowOpenTime - .3f, 0.f));
+			TestTrue(TEXT("A press during the wind-up is buffered"), Combat->RequestAttack() && Combat->bQueuedFollowUp);
+			Combat->QueuedFollowUpExpiresAt = World->GetTimeSeconds() - .01; // As if the press had already expired.
+			Combat->TryAdvanceCombo();
+			TestEqual(TEXT("A closed window holds the press instead of dropping it"), Combat->CurrentAttack.Montage.Get(), SlowStage);
+			TestTrue(TEXT("The held press is still buffered while the window is closed"), Combat->bQueuedFollowUp);
+			Anim->Montage_SetPosition(SlowStage, SlowOpenTime + .01f);
+			Combat->TryAdvanceCombo();
+			TestTrue(TEXT("The held press advances the combo once its window opens"), Combat->CurrentAttack.Montage.Get() != SlowStage);
+			Combat->Profile->MeleeInputBufferDuration = SavedBufferDuration;
+		}
+		// An external montage replaces the swing as an interrupt rather than a cancel;
+		// the buffered press must not survive it as an unwanted follow-up swing.
+		if (Combat->IsAttacking())
+		{
+			UAnimMontage* Interrupter = nullptr;
+			for (const FAscendMeleeAttack& Stage : SaberProfile->LightAttacks)
+			{
+				if (Stage.Montage && Stage.Montage != Combat->CurrentAttack.Montage) { Interrupter = Stage.Montage; break; }
+			}
+			TestNotNull(TEXT("Another montage exists to interrupt the swing"), Interrupter);
+			if (Interrupter)
+			{
+				TestTrue(TEXT("A press is buffered before the interrupting montage"), Combat->RequestAttack() && Combat->bQueuedFollowUp);
+				Anim->Montage_Play(Interrupter, 1.f);
+				TestFalse(TEXT("An interrupting montage clears the buffered follow-up"), Combat->bQueuedFollowUp);
+				TestFalse(TEXT("An interrupting montage releases the melee attack state"), Combat->IsAttacking());
+				TestFalse(TEXT("An interrupting montage releases the movement lock"), Combat->IsAttackMovementLocked());
+				TestFalse(TEXT("An interrupting montage closes the damage window"), Combat->IsDamageWindowOpen());
+			}
+		}
+		// The heavy attack is a chain of its own stages on the profile and follows the same
+		// input buffering, window and finisher rules as the light combo.
+		const TArray<FAscendMeleeAttack> HeavyStages = SaberProfile->HeavyAttacks;
+		TestEqual(TEXT("The Saber profile authors four heavy combo stages"), HeavyStages.Num(), 4);
+		for (const FAscendMeleeAttack& HeavyStage : HeavyStages)
+		{
+			TestNotNull(TEXT("A heavy combo stage has a montage"), HeavyStage.Montage.Get());
+			if (HeavyStage.Montage)
+			{
+				TestEqual(TEXT("A heavy combo stage has exactly one hit window"), UAscendMeleeEditorLibrary::GetMeleeWindowCount(HeavyStage.Montage), 1);
+				TestEqual(TEXT("A heavy combo stage keeps the authored damage"), HeavyStage.Damage > 0.f, true);
+			}
+		}
+		if (HeavyStages.Num() == 4)
+		{
+			Combat->Profile->HeavyAttacks = HeavyStages;
+			TestTrue(TEXT("A heavy request starts the heavy chain"), Combat->RequestAttack(true));
+			TestTrue(TEXT("The running chain reports itself as heavy"), Combat->IsHeavyAttacking());
+			TestEqual(TEXT("The heavy chain starts on its first stage"), Combat->CurrentAttack.Montage.Get(), HeavyStages[0].Montage.Get());
+			UAnimMontage* HeavyFirstStage = Combat->CurrentAttack.Montage;
+			TestTrue(TEXT("A repeated heavy press is buffered"), Combat->RequestAttack(true) && Combat->bQueuedFollowUp);
+			Combat->TryAdvanceCombo();
+			TestEqual(TEXT("An early heavy press does not skip the strike"), Combat->CurrentAttack.Montage.Get(), HeavyFirstStage);
+			FAnimMontageInstance* HeavyInstance = Anim->GetActiveInstanceForMontage(HeavyFirstStage);
+			TestNotNull(TEXT("The heavy montage instance is active"), HeavyInstance);
+			if (HeavyInstance)
+			{
+				HeavyInstance->SetPosition(Combat->GetComboTransitionTime() + .01f);
+				Combat->TryAdvanceCombo();
+				TestEqual(TEXT("The heavy chain advances to its second stage"), Combat->CurrentAttack.Montage.Get(), HeavyStages[1].Montage.Get());
+				TestFalse(TEXT("Advancing the heavy chain consumes the buffered press"), Combat->bQueuedFollowUp);
+				TestTrue(TEXT("The heavy chain keeps the ability and movement lock"), Combat->IsAttacking() && Combat->IsAttackMovementLocked() && Combat->IsHeavyAttacking());
+			}
+			// Light presses belong to the light chain and must not join a heavy string.
+			TestFalse(TEXT("A light press cannot join a heavy chain"), Combat->RequestAttack(false));
+			TestFalse(TEXT("The heavy chain ignores the light press"), Combat->bQueuedFollowUp);
+			TestTrue(TEXT("Dodge still refuses to cancel a heavy chain"), !Fighter->TryInterruptNormalAttack() && Combat->IsAttacking());
+
+			// The last heavy stage is the finisher, exactly like the light chain.
+			Combat->CancelAttack();
+			Combat->ComboIndex = HeavyStages.Num() - 1;
+			Combat->bLastAttackWasHeavy = true;
+			TestTrue(TEXT("The heavy chain can start on its final stage"), Combat->RequestAttack(true));
+			TestTrue(TEXT("The final heavy stage is the finisher"), Combat->bCurrentAttackIsFinisher && Combat->IsHeavyAttacking());
+
+			// Switching chains restarts the string instead of continuing the other one.
+			Combat->CancelAttack();
+			TestTrue(TEXT("A light chain starts again after the heavy chain"), Combat->RequestAttack(false));
+			TestFalse(TEXT("The restarted chain is a light attack"), Combat->IsHeavyAttacking());
+			TestEqual(TEXT("Switching chains restarts at the light first stage"), Combat->CurrentAttack.Montage.Get(), SaberProfile->LightAttacks[0].Montage.Get());
+			Combat->CancelAttack();
+
+			// While the heavy chain runs, a light press is refused by design: the two strings
+			// stay separate. Releasing the chain must hand the light attack back.
+			// A montage that replaces the swing ends the ability the same way a finished
+			// swing does; this world cannot advance montages itself, so drive that path.
+			Combat->CancelAttack();
+			Combat->bLastAttackWasHeavy = false;
+			Combat->ComboIndex = 0;
+			TestTrue(TEXT("A heavy swing starts before the release check"), Combat->RequestAttack(true));
+			TestFalse(TEXT("A light press during a heavy chain is refused"), Combat->RequestAttack(false));
+			TestFalse(TEXT("The refused light press is not buffered"), Combat->bQueuedFollowUp);
+			Anim->Montage_Play(SaberProfile->LightAttacks[0].Montage, 1.f);
+			TestFalse(TEXT("A released heavy chain clears the melee attack state"), Combat->IsAttacking());
+			TestFalse(TEXT("A released heavy chain clears the movement lock"), Combat->IsAttackMovementLocked());
+			TestTrue(TEXT("A light swing starts after the heavy chain is released"), Combat->RequestAttack(false));
+			TestFalse(TEXT("The swing after a released heavy chain is a light chain"), Combat->IsHeavyAttacking());
+			TestEqual(TEXT("The light chain after a heavy chain starts on its first stage"), Combat->CurrentAttack.Montage.Get(), SaberProfile->LightAttacks[0].Montage.Get());
+			Combat->CancelAttack();
+
+			// The same must hold after the chain advanced through ContinueAttack, which swaps
+			// the montage task mid-swing.
+			Combat->bLastAttackWasHeavy = true;
+			Combat->ComboIndex = 0;
+			TestTrue(TEXT("A heavy swing starts for the advanced release check"), Combat->RequestAttack(true));
+			UAnimMontage* AdvancedFirst = Combat->CurrentAttack.Montage;
+			TestTrue(TEXT("The advanced release check buffers a heavy press"), Combat->RequestAttack(true));
+			if (FAnimMontageInstance* AdvancedInstance = Anim->GetActiveInstanceForMontage(AdvancedFirst))
+			{
+				AdvancedInstance->SetPosition(Combat->GetComboTransitionTime() + .01f);
+				Combat->TryAdvanceCombo();
+			}
+			TestTrue(TEXT("The advanced release check reached a second stage"), Combat->CurrentAttack.Montage != AdvancedFirst);
+			Anim->Montage_Play(SaberProfile->LightAttacks[0].Montage, 1.f);
+			TestFalse(TEXT("An advanced heavy chain releases the ability when its swing is replaced"), Combat->IsAttacking());
+			TestTrue(TEXT("A light swing starts after the advanced heavy chain"), Combat->RequestAttack(false));
+			TestEqual(TEXT("The light chain after an advanced heavy chain starts on its first stage"), Combat->CurrentAttack.Montage.Get(), SaberProfile->LightAttacks[0].Montage.Get());
+			Combat->CancelAttack();
+		}
+		Fighter->Destroy();
+	}
+	if (ArcherProfile && ArcherProfile->WeaponAttachments.Num() == 2 && MannyMesh && MannyAnimClass)
+	{
+		Source->MeleeCombat->CreateWeapon();
+		auto* Bow = Cast<USkeletalMeshComponent>(Source->MeleeCombat->WeaponVisual);
+		TestTrue(TEXT("Archer equips the pack skeletal bow on its left hand"), Bow && Bow->GetSkeletalMeshAsset() == ArcherProfile->WeaponAttachments[0].SkeletalMesh && Bow->GetAttachSocketName() == TEXT("hand_l"));
+		TArray<UStaticMeshComponent*> Accessories;
+		Source->GetComponents(Accessories);
+		TestTrue(TEXT("Archer equips the pack quiver on its torso"), Accessories.ContainsByPredicate([ArcherProfile](const UStaticMeshComponent* Mesh) { return Mesh->GetStaticMesh() == ArcherProfile->WeaponAttachments[1].StaticMesh && Mesh->GetAttachSocketName() == TEXT("spine_03"); }));
+	}
+	else { AddError(TEXT("Archer weapon DA must contain its bow and quiver")); }
 	// Sweep a fast arrow through two narrow enemies and into a wall.
 	World->SetBegunPlay(true);
 	for (AAscendEnemyCharacter* Enemy : {Target, Ally})

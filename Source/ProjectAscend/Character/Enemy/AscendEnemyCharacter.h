@@ -28,6 +28,18 @@ public:
 	UFUNCTION(BlueprintPure, Category="Combat|HitReaction") bool IsHitReacting() const { return ActiveHitMontage.IsValid(); }
 	UAnimMontage* SelectHitReaction(const FVector& SourceLocation) const;
 	UAnimMontage* GetActiveHitMontage() const { return ActiveHitMontage.Get(); }
+	/**
+	 * Plays the profile's HitReactionMaterial on this enemy's mesh and returns its handle, or
+	 * zero when the profile has none or the mesh exposes no usable material. Reapplying replaces
+	 * the previous layer instead of stacking, and clearing it puts the authored materials back.
+	 */
+	UFUNCTION(BlueprintCallable, Category="Combat|HitReaction")
+	int32 PlayHitReactionMaterial();
+	/** Stops the hit reaction material, if one is playing, and restores the mesh materials. */
+	UFUNCTION(BlueprintCallable, Category="Combat|HitReaction")
+	void ClearHitReactionMaterial();
+	UFUNCTION(BlueprintPure, Category="Combat|HitReaction")
+	bool IsHitReactionMaterialPlaying() const { return HitReactionMaterialHandle != 0; }
 
 
 	EAscendEnemyCombatStyle GetCombatStyle() const;
@@ -53,6 +65,8 @@ private:
 	TWeakObjectPtr<UAnimMontage> ActiveHitMontage;
 	int32 HitMontageInstanceID = INDEX_NONE;
 	double NextHitReactionTime = -100.0;
+	/** Layer started by PlayHitReactionMaterial, so a later reaction can replace it. */
+	int32 HitReactionMaterialHandle = 0;
 
 protected:
 	virtual void InitializeGAS() override;

@@ -164,7 +164,7 @@ void AAscendPlayerController::PrepareAttackFacing(bool bContinueCombo)
 	if (!Avatar) { return; }
 	const auto* Combat = Avatar->FindComponentByClass<UAscendMeleeCombatComponent>();
 	const auto* CombatCharacter = Cast<AAscendCharacterBase>(Avatar);
-	if ((Combat && Combat->IsAttacking()) || (CombatCharacter && CombatCharacter->IsRangedAttacking() && !bContinueCombo)) { return; }
+	if (!bContinueCombo && ((Combat && Combat->IsAttacking()) || (CombatCharacter && CombatCharacter->IsRangedAttacking()))) { return; }
 	UpdateMouseFacing(bContinueCombo);
 	if (bUsingGamepad)
 	{
@@ -175,6 +175,39 @@ void AAscendPlayerController::PrepareAttackFacing(bool bContinueCombo)
 			if (!Direction.IsNearlyZero()) { Avatar->SetActorRotation(Direction.Rotation()); }
 		}
 	}
+	// Melee magnetism: a fresh swing snaps the character to a standoff in front of the locked enemy
+	// when it is inside the profile's range. A locked target wins over the cone, so a gap closer
+	// still works when the target is behind; without a lock the nearest enemy in the cone is used.
+	// The dash itself is applied by ApplyPendingMagnetDash() once the attack has started, because
+	// starting an attack stops movement and re-arms montage root motion.
+	if (Combat && Combat->Profile && Combat->Profile->MeleeMagnetRange > 0.f)
+	{
+		const float MagnetRange = Combat->Profile->MeleeMagnetRange;
+		AAscendEnemyCharacter* MagnetTarget = LockedTarget.Get();
+		if (!IsMagnetCandidate(MagnetTarget, MagnetRange)) { MagnetTarget = FindMagnetTarget(MagnetRange, Combat->Profile->MeleeMagnetHalfAngle); }
+		if (MagnetTarget)
+		{
+			// Turn toward the target right away so the swing reads as aimed at it; the dash itself
+			// is queued for the attack start.
+			const FVector Direction = (MagnetTarget->GetActorLocation() - Avatar->GetActorLocation()).GetSafeNormal2D();
+			if (!Direction.IsNearlyZero()) { Avatar->SetActorRotation(Direction.Rotation()); }
+			if (!bContinueCombo)
+			{
+				PendingMagnetTarget = MagnetTarget;
+				PendingMagnetRange = MagnetRange;
+				PendingMagnetStopDistance = Combat->Profile->MeleeMagnetStopDistance;
+				PendingMagnetDashDuration = Combat->Profile->MeleeMagnetDashDuration;
+			}
+		}
+	}
+}
+
+void AAscendPlayerController::ApplyPendingMagnetDash()
+{
+	AAscendEnemyCharacter* Target = PendingMagnetTarget.Get();
+	PendingMagnetTarget.Reset();
+	if (!Target || !IsMagnetCandidate(Target, PendingMagnetRange)) { return; }
+	DashInFrontOfTarget(GetPawn(), Target, PendingMagnetStopDistance, PendingMagnetDashDuration);
 }
 
 void AAscendPlayerController::FireLightAttack()
@@ -194,9 +227,11 @@ void AAscendPlayerController::FireLightAttack()
 	bQueuedRangedLight = false;
 	PrepareAttackFacing();
 	if (APawn* Avatar = GetPawn())
-		if (auto* Melee = Avatar->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->Profile && Melee->Profile->CombatStyle == EAscendCombatProfileStyle::Saber)
+		if (auto* Melee = Avatar->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->Profile && UAscendMeleeProfile::IsMeleeStyle(Melee->Profile->CombatStyle))
 		{
-			Melee->RequestAttack(false);
+			// Start the attack first: locking attack movement re-arms montage root motion, and the
+			// dash has to stand that down afterwards to move the character on its own.
+			if (Melee->RequestAttack(false)) { ApplyPendingMagnetDash(); }
 			return;
 		}
 	if (const auto* Combat = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr; Combat && Combat->Profile)
@@ -253,9 +288,9 @@ void AAscendPlayerController::FireHeavyAttack(float ChargeAlpha)
 	bQueuedRangedLight = false;
 	PrepareAttackFacing();
 	if (APawn* Avatar = GetPawn())
-		if (auto* Melee = Avatar->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->Profile && Melee->Profile->CombatStyle == EAscendCombatProfileStyle::Saber)
+		if (auto* Melee = Avatar->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->Profile && UAscendMeleeProfile::IsMeleeStyle(Melee->Profile->CombatStyle))
 		{
-			Melee->RequestAttack(true);
+			if (Melee->RequestAttack(true)) { ApplyPendingMagnetDash(); }
 			return;
 		}
 	const float ClampedChargeAlpha = FMath::Clamp(ChargeAlpha, 0.0f, 1.0f);

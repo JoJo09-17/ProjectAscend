@@ -4,6 +4,9 @@
 #include "AbilitySystem/Attributes/AscendAttributeSet.h"
 #include "AbilitySystemComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "AbilitySystem/AbilityTasks/AbilityTask_PlayMontageWaitEvent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 
 UAscendMeleeAbility::UAscendMeleeAbility()
 {
@@ -37,6 +40,36 @@ bool UAscendMeleeAbility::ResolveAnimationPlaybackData_Implementation(FAscendAbi
 	const AAscendCharacterBase* Avatar = Cast<AAscendCharacterBase>(GetAvatarActorFromActorInfo());
 	OutData.PlayRate = Attack.PlayRate * (Avatar ? Avatar->GetCombatAttackSpeed() : 1.f);
 	return OutData.IsValid();
+}
+
+void UAscendMeleeAbility::OnAnimationInterruptedNative(FGameplayTag EventTag, const FGameplayEventData& EventData)
+{
+	Super::OnAnimationInterruptedNative(EventTag, EventData);
+	// The montage task reports a replaced swing as "interrupted", which ends this
+	// ability without the cancelled flag. Clear the buffered press and the combo
+	// progress here, or a queued input would swing again after the interruption.
+	if (Combat.IsValid()) { Combat->HandleAttackInterrupted(); }
+}
+
+bool UAscendMeleeAbility::ContinueAttack(const FAscendMeleeAttack& NextAttack)
+{
+	if (!IsActive() || !ActiveMontageTask || !NextAttack.Montage) { return false; }
+	// Retire the old task before replacing its montage. Keep this ability and its
+	// movement lock alive; old blend-out/completion events must not end the new swing.
+	if (UAnimInstance* Anim = GetCurrentActorInfo()->GetAnimInstance())
+	{
+		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Attack.Montage))
+		{
+			Instance->OnMontageBlendingOutStarted.Unbind();
+			Instance->OnMontageEnded.Unbind();
+		}
+	}
+	ActiveMontageTask->EndTask(); // AbilityEnded=false: leave the old pose available for blending.
+	ActiveMontageTask = nullptr;
+	Attack = NextAttack;
+	if (StartAnimationAbilityTask(FGameplayEventData())) { return true; }
+	K2_CancelAbility();
+	return false;
 }
 
 void UAscendMeleeAbility::EndAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,

@@ -1,16 +1,30 @@
 #pragma once
 #include "Kismet/BlueprintFunctionLibrary.h"
+#include "Combat/AscendMeleeProfile.h"
 #include "AscendMeleeEditorLibrary.generated.h"
 class UAnimBlueprint;
 class UAnimMontage;
 class UNiagaraSystem;
 class UAnimSequence;
+class UBlendSpace;
 
 UCLASS()
 class PROJECTASCEND_API UAscendMeleeEditorLibrary : public UBlueprintFunctionLibrary
 {
 	GENERATED_BODY()
 public:
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool ScaleAttackRootTranslation(UAnimSequence* Sequence, FVector Scale);
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool ReplaceMontageSequence(UAnimMontage* Montage, UAnimSequence* Sequence);
+	/** Removes horizontal authored travel while retaining stride and body sway. */
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool MakeLocomotionInPlace(UAnimSequence* Sequence);
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool ConfigureCombatLocomotion(UAnimBlueprint* Blueprint, UBlendSpace* Blend, UAnimSequence* Idle, EAscendCombatProfileStyle Style);
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool ConfigureCombatStateVariants(UAnimBlueprint* Blueprint, UBlendSpace* RelaxedBlend, UAnimSequence* RelaxedIdle, UAscendMeleeProfile* Profile);
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool SyncFootIKTracks(UAnimSequence* Sequence);
+	UFUNCTION(BlueprintPure, Category="Combat|Editor") static float GetAuthoredMovementSpeed(UAnimSequence* Sequence);
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool BuildSaberBlendSpace(UBlendSpace* Blend, UAnimSequence* Idle, const TArray<UAnimSequence*>& Walk, const TArray<UAnimSequence*>& Run);
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool ConfigureSaberLocomotion(UAnimBlueprint* Blueprint, UBlendSpace* Blend, UAnimSequence* Idle);
+	UFUNCTION(BlueprintCallable, Category="Combat|Editor") static bool ConfigureSaberStateVariants(UAnimBlueprint* Blueprint, UBlendSpace* RelaxedBlend, UAnimSequence* RelaxedIdle, UAscendMeleeProfile* Profile);
+	UFUNCTION(BlueprintPure, Category="Combat|Editor") static TArray<FAscendWeaponAttachment> GetPreviewWeaponAttachments(USkeletalMesh* Mesh);
  UFUNCTION(BlueprintCallable,Category="Combat|Editor") static bool EnsureNiagaraDirectionParameter(UNiagaraSystem* System,FName ParameterName = TEXT("User.ProjectileDirection"));
  UFUNCTION(BlueprintPure,Category="Combat|Editor") static TArray<FName> GetNiagaraUserParameterNames(UNiagaraSystem* System);
 	UFUNCTION(BlueprintCallable,Category="Combat|Editor")

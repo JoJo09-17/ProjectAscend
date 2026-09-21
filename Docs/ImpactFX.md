@@ -23,8 +23,46 @@ DA 的 `VFX / Direction` 中可以修改参数名。默认传世界空间方向�
 
 ## 角色默认配置
 
+Niagara 激活前会将受击角色的主骨骼网格传入 `User.Skeletal Mesh Reader`（Skeletal Mesh 数据接口），供首帧采样当前动画姿态；无需开启 Attach VFX。DA 的 `VFX / Skeleton / Niagara Skeletal Mesh Parameter` 可修改参数名，设为 None 可关闭绑定。不含该接口的特效会跳过此步骤。
+
 在 `DA_Saber_Manny` 或 `DA_Archer_Manny` 的 `HitReaction / HitFXProfile` 指定默认 DA。
 受击发生时记录本次命中位置与方向，实际生成时间交给动画 Notify。
+
+## 受击材质（MaterialController）
+
+同一个 `HitReaction` 分组下还有 `HitReactionMaterial`，指向一个 MaterialController DA
+（默认资产：`/Game/Materials/DA_HitReact_Enemy`）。受击 Montage 真正播放时会在受击者身上
+施加这层材质，用 MID 参数做受击闪光，和动画、Niagara、贴花同一拍。
+
+**必须逐档案绑定**：属性留空时运行时静默跳过，不会报错，所以"配了没效果"十有八九是绑到了
+别的档案（每个敌人用哪个档案由它的 `MeleeCombat / Profile` 决定）。当前已绑定：
+`DA_Saber_Manny`、`DA_Archer_Manny`、`DA_Fighter_Manny`。改动档案后可用
+`Scripts/BindEnemyHitReactionMaterial.py` 幂等补齐（只填空的，不覆盖手改），
+`Ascend.Combat.Enemy.HitMaterialBinding` 会在绑定缺失时直接失败。
+
+- 打的位置：`AAscendEnemyCharacter::PlayHitReactionMaterial`，在 `MulticastHitReaction`
+  里紧接 `Montage_Play` 成功之后调用，所以每台看到受击的机器都会播，Montage 没播起来就
+  不会有材质。
+- 连续受击是**替换**而不是叠加：同一层先移除再重新施加，所以快速连击是重新开始而不是越叠越亮。
+  其他系统施加的层不受影响。
+- 死亡时 `HandleDeathStarted` 会清掉这层，尸体不会留着闪光。
+- DA 的时间线与受击 Montage 各管各的：`Duration` 是这层材质自己的时间轴（默认 0.3 秒一次
+  衰减到 0），Montage 多长都不影响它。想跟 Montage 对齐就改 DA 的 `Duration`。
+- 默认 DA 只驱动 Rim 三个参数（`RimColor` 曲线 1→0、`RimIntensity` 曲线 6→0、
+  `RimExponentIn` 常量 3）。Manny 贴身材质本来就有这三个参数，所以不用改材质即可生效；
+  换成别的骨架时，把 DA 的曲线/常量改到该材质暴露的参数上，或补 `Parameters|Custom` 条目。
+- 留空 `HitReactionMaterial` 就是纯动画 + 特效的受击，行为与之前完全一致。
+
+`Scripts/SetupEnemyHitReactionMaterial.py` 幂等创建该 DA（已存在时默认不动，改 `RESET` 才重写）；
+`Scripts/BindEnemyHitReactionMaterial.py` 幂等把 DA 绑到敌人档案的 `HitReactionMaterial` 上。
+
+调色提醒：曲线的 X 轴是**秒**，所以 0.3 秒的效果其键应落在 0~0.3。若把颜色曲线的 X 轴拉到
+0~5.76 这类远超 `Duration` 的范围，实际只会播到曲线开头那一小段，看起来就像"没效果/效果不对"。
+
+回归：`Ascend.Combat.Enemy.HitReaction` 覆盖受击起材质、曲线/常量到达 MID、连击只保留一层、
+清除后参数回到基线、死亡清材质；`Ascend.Combat.Enemy.HitMaterialBinding` 用**真实敌人档案**
+驱动一次伤害，验证绑定存在且参数确实到达网格（绑定漏了或挂错档案会在这里失败）；
+`Ascend.Materials.*` 覆盖材质系统本身。两个测试的期望值都从 DA 现算，方便你随时调颜色和曲线。
 
 ## 动画时点
 
