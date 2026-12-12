@@ -16,6 +16,11 @@
 #include "Materials/AscendMaterialController.h"
 #include "Materials/AscendMaterialControllerComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Combat/Magic/AscendMagicScrollComponent.h"
+#include "Combat/Magic/AscendSpellbookSubsystem.h"
+#include "AbilitySystem/Attributes/AscendAttributeTypes.h"
+#include "Engine/World.h"
 
 EAscendEnemyCombatStyle AAscendEnemyCharacter::GetCombatStyle() const
 {
@@ -67,6 +72,33 @@ void AAscendEnemyCharacter::HandleDeathFinished()
 	SetLifeSpan(3.0f);
 }
 
+void AAscendEnemyCharacter::HandleOutOfHealth(const FAscendAttributeSetExecutionData& ExecutionData)
+{
+	if (IsDead()) { return; }
+	// Effect causers may be projectiles or persistent hazards. Resolve the actual
+	// player from the source ASC/avatar, not the physical actor delivering damage.
+	APawn* SourcePawn = ExecutionData.SourceASC ? Cast<APawn>(ExecutionData.SourceASC->GetAvatarActor()) : nullptr;
+	if (!SourcePawn) { SourcePawn = ExecutionData.SourcePawn; }
+	auto* Player = SourcePawn ? Cast<APlayerController>(SourcePawn->GetController()) : nullptr;
+	UAscendMagicScrollComponent* Magic = SourcePawn ? SourcePawn->FindComponentByClass<UAscendMagicScrollComponent>() : nullptr;
+	const bool bEarned = HasAuthority() && GetWorld() && GetWorld()->GetNetMode() == NM_Standalone &&
+		CanGrantCharacterRewards() && Player && Player->IsLocalController() && Magic && Magic->IsEnabled() &&
+		UAscendMeleeCombatComponent::AreHostile(SourcePawn, this);
+	if (bEarned && !CharacterRewardReceipt.IsValid()) { CharacterRewardReceipt = FGuid::NewGuid(); }
+	const EAscendElement RewardElement = Magic ? Magic->GetCurrentElement() : EAscendElement::None;
+	// Preserve the shared death/cancel path. Marking dead happens before any reward
+	// listener can re-enter damage; repeated death callbacks cannot award twice.
+	Super::HandleOutOfHealth(ExecutionData);
+	if (bEarned && IsValid(Magic))
+	{
+		Magic->RefreshCharacterProgression();
+		if (auto* Book = Magic->GetSpellbook(); Book && Book->IsReady() && Book->GetCatalog()->bUnlockByLevelDrops)
+		{
+			Book->QueueWorldCombatReward(CharacterRewardReceipt, CharacterRewardKind, RewardElement, GetWorld(), GetActorLocation());
+		}
+	}
+}
+
 void AAscendEnemyCharacter::InitializeGAS()
 {
 	Super::InitializeGAS();
@@ -85,7 +117,10 @@ UAnimMontage* AAscendEnemyCharacter::SelectHitReaction(const FVector& SourceLoca
 
 void AAscendEnemyCharacter::HandleDamageReaction(AActor* DamageSource,const FHitResult* Hit)
 {
- if (!HasAuthority() || IsDead() || !MeleeCombat || !MeleeCombat->Profile || !GetWorld() || GetWorld()->GetTimeSeconds() < NextHitReactionTime) { return; }
+ if (!HasAuthority() || IsDead() || !MeleeCombat || !MeleeCombat->Profile || !GetWorld()) { return; }
+ // Actual damage drives the flash independently of animation availability and stagger cooldown.
+ MulticastDamageMaterial();
+ if (GetWorld()->GetTimeSeconds() < NextHitReactionTime) { return; }
  FVector SourceLocation = DamageSource ? DamageSource->GetActorLocation() : GetActorLocation() + GetActorForwardVector();
  if (const auto* Projectile = Cast<AAscendRangedProjectile>(DamageSource))
  {
@@ -153,12 +188,14 @@ void AAscendEnemyCharacter::MulticastHitReaction_Implementation(UAnimMontage* Mo
   MeleeCombat->UnlockAttackMovement();
  });
  Anim->Montage_SetEndDelegate(EndDelegate, Montage);
- // The hit material rides the reaction, so it starts on every machine that sees the montage,
- // exactly when the montage actually plays.
- PlayHitReactionMaterial();
+
  UE_LOG(LogTemp, Display, TEXT("[AscendHitReaction] %s played %s."), *GetName(), *Montage->GetName());
 }
 
+void AAscendEnemyCharacter::MulticastDamageMaterial_Implementation()
+{
+ PlayHitReactionMaterial();
+}
 void AAscendEnemyCharacter::HandleDeathStarted()
 {
  UAnimMontage* Hit = ActiveHitMontage.Get();
@@ -171,10 +208,15 @@ void AAscendEnemyCharacter::HandleDeathStarted()
  Super::HandleDeathStarted();
 }
 
+UAscendMaterialController* AAscendEnemyCharacter::GetHitReactionMaterial() const
+{
+ return MeleeCombat && MeleeCombat->Profile ? MeleeCombat->Profile->HitReactionMaterial.Get() : nullptr;
+}
+
 int32 AAscendEnemyCharacter::PlayHitReactionMaterial()
 {
  if (IsDead() || !MaterialController) { return 0; }
- UAscendMaterialController* HitReactionLayer = MeleeCombat && MeleeCombat->Profile ? MeleeCombat->Profile->HitReactionMaterial.Get() : nullptr;
+ UAscendMaterialController* HitReactionLayer = GetHitReactionMaterial();
  if (!HitReactionLayer) { return 0; }
  // Replace our own previous layer instead of stacking one per hit, so rapid hits restart the
  // effect rather than compounding it. Layers owned by other systems are left alone.

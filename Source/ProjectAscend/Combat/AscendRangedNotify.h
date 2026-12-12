@@ -14,6 +14,8 @@ class PROJECTASCEND_API UAscendRangedNotify : public UAnimNotify
 public:
 	UAscendRangedNotify();
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat") EAscendRangedEvent Event = EAscendRangedEvent::Release;
+	/** Unique within this montage for each authored arrow; duplicate events cannot fire twice. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat", meta=(ClampMin="0", EditCondition="Event == EAscendRangedEvent::Release")) int32 ShotIndex = 0;
 	virtual void Notify(USkeletalMeshComponent* Mesh, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& Reference) override;
 	virtual void BranchingPointNotify(FBranchingPointNotifyPayload& Payload) override;
 };

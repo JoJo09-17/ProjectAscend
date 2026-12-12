@@ -1,0 +1,63 @@
+#ifndef ASCEND_SLIME_SOLVER_COMMON
+#define ASCEND_SLIME_SOLVER_COMMON
+
+struct FSlimeParticle
+{
+    float4 PositionBallistic;
+    float4 VelocityHitResponse;
+    uint4 Metadata;
+};
+struct FSlimeController
+{
+    float4 CenterRadius;
+    float4 VelocityConcentration;
+    float4 GripRestoreWriggle;
+    float4 Spread;
+    uint4 Flags;
+};
+struct FSlimeCollider
+{
+    float4 CenterRadius;
+    float4 Axis0HalfHeight;
+    float4 Axis1;
+    float4 Axis2;
+    float4 Extent;
+    float4 BoundsMin;
+    float4 BoundsMax;
+    uint4 Metadata;
+};
+struct FSlimeGroupSummary
+{
+    float4 CenterCount;
+    float4 VelocityCoreCount;
+    float4 BoundsMin;
+    float4 BoundsMax;
+};
+float3 SlimeSafeNormal(float3 V)
+{
+    float L2 = dot(V, V);
+    return L2 > 1.e-8f ? V * rsqrt(L2) : float3(0, 0, 0);
+}
+float SlimePoly6(float R2)
+{
+    float V = max(1.f - R2, 0.f);
+    return V * V * V * (315.f / (64.f * 3.14159265358979323846f));
+}
+float SlimeSpiky(float R)
+{
+    float V = max(1.f - R, 0.f);
+    return V * V * V * (15.f / 3.14159265358979323846f);
+}
+float SlimeSpikyDerivative(float R)
+{
+    float V = max(1.f - R, 0.f);
+    return -V * V * (45.f / 3.14159265358979323846f);
+}
+uint SlimeCellHash(int3 Cell, uint Mask)
+{
+    // Full cell coordinates are compared while traversing, so hash collisions
+    // never omit neighbors or duplicate them. No fixed per-cell occupancy cap.
+    uint3 U = asuint(Cell);
+    return ((U.x * 73856093u) ^ (U.y * 19349663u) ^ (U.z * 83492791u)) & Mask;
+}
+#endif

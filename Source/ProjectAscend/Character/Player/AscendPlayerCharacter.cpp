@@ -1,4 +1,8 @@
 #include "Character/Player/AscendPlayerCharacter.h"
+#include "Roguelike/AscendBuildComponent.h"
+#include "Roguelike/Elements/AscendElementResourceComponent.h"
+#include "Combat/AscendPlayer3CComponent.h"
+#include "Combat/Magic/AscendMagicScrollComponent.h"
 
 #include "AscendCharacterMovementComponent.h"
 #include "Character/Player/AscendPlayerState.h"
@@ -35,6 +39,10 @@ AAscendPlayerCharacter::AAscendPlayerCharacter(const FObjectInitializer& ObjectI
 	CameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("TopDownCamera"));
 	CameraComponent->SetupAttachment(SpringArmComponent, USpringArmComponent::SocketName);
 	CameraComponent->bUsePawnControlRotation = false;
+	Player3C = CreateDefaultSubobject<UAscendPlayer3CComponent>(TEXT("Player3C"));
+	Build = CreateDefaultSubobject<UAscendBuildComponent>(TEXT("Build"));
+    SceneElements = CreateDefaultSubobject<UAscendElementResourceComponent>(TEXT("SceneElements"));
+    MagicScrolls = CreateDefaultSubobject<UAscendMagicScrollComponent>(TEXT("MagicScrolls"));
 }
 
 void AAscendPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -61,6 +69,7 @@ void AAscendPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerIn
 void AAscendPlayerCharacter::InitializeGAS()
 {
 	Super::InitializeGAS();
+	if (MagicScrolls) { MagicScrolls->RefreshPassiveBonuses(); }
 }
 
 void AAscendPlayerCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)

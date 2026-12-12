@@ -1,4 +1,6 @@
 #include "FluidNinjaCppComponent.h"
+#include "FluidNinjaTraceQuery.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -6,9 +8,14 @@
 #include "Kismet/KismetMaterialLibrary.h"
 #include "Kismet/KismetRenderingLibrary.h"
 #include "NiagaraComponent.h"
+#include "NinjaCanvasFlip.h"
+#include "FluidNinjaWaterPreset.h"
+#include "RHICommandList.h"
 
 void UFluidNinjaCppComponent::CoreFluidsimOPs()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_CoreFluidsimOPs);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, CoreFluidsimOPsMs);
     // Order follows CoreFluidsimOPs in the reference graph. Composite deliberately uses
     // the previous advection/pressure; advection and pressure update afterwards.
     if (!InitDone) return;
@@ -53,7 +60,22 @@ void UFluidNinjaCppComponent::CoreFluidsimOPs()
         }
         Draw(MI_CollisionPainterOffset, TEXT("RT_Painter"));
     }
-    if (!SimplePainterMode) Draw(MI_CompositeAndGradient, TEXT("RT_Composite"));
+    // Painter V2's double-buffer shift writes RT_Painter above. Wind must be
+    // applied after that shift so the composite and simple-painter output see it.
+    ApplyWindMotors(DeltaSeconds);
+    if (!SimplePainterMode)
+    {
+        Draw(MI_CompositeAndGradient, TEXT("RT_Composite"));
+        InjectPlayerStencil();
+    }
+    else if (bScreenSpaceFire)
+    {
+        InjectPlayerStencil();
+    }
+    else
+    {
+        StencilView.Reset();
+    }
     // FluidNinja Live: consume-once semantics for the shared capture RT. The composite above has
     // already sampled the input, so reset it here; capture systems accumulate their writes between
     // sim steps and the next step reads exactly one fresh batch.
@@ -63,6 +85,21 @@ void UFluidNinjaCppComponent::CoreFluidsimOPs()
         {
             UKismetRenderingLibrary::ClearRenderTarget2D(this, InputRT, FLinearColor::Transparent);
         }
+    }
+    if (SimulationMode == EFluidNinjaSimulationMode::CanvasFLIP && WaterPreset)
+    {
+        auto* Composite = FindRenderTarget(TEXT("RT_Composite"))->GameThread_GetRenderTargetResource();
+        auto* Markers = FindRenderTarget(TEXT("RT_FlipMarkers"))->GameThread_GetRenderTargetResource();
+        auto* Mass = FindRenderTarget(TEXT("RT_FlipMass"))->GameThread_GetRenderTargetResource();
+        const auto& Controls = WaterPreset->FlipSurface;
+        const float Dt = FMath::Clamp(float(DeltaSeconds),.0001f,.05f);
+        const FVector4f Step(Dt,Controls.Flip,FMath::Exp(-Controls.Damping*Dt),Controls.Life);
+        ENQUEUE_RENDER_COMMAND(NinjaCanvasFLIP)([Composite,Markers,Mass,Step,Gather=FlipGather,G=Controls.Gravity,I=Controls.Iterations](FRHICommandListImmediate& Cmd)
+        {
+            StepNinjaCanvasFlip(Cmd,Composite->GetRenderTargetTexture(),Markers->GetRenderTargetTexture(),Mass->GetRenderTargetTexture(),Step,G,FMath::Clamp(I,1,48),{},{},Gather);
+        });
+        if (Make1stOutputAvailableFor2ndOutput || Make1stOutputAvailableForNiagara) Draw(MI_Output,TEXT("RT_Output"));
+        return;
     }
     if (Make1stOutputAvailableFor2ndOutput || Make1stOutputAvailableForNiagara) Draw(MI_Output, TEXT("RT_Output"));
     if (SimplePainterMode) return;
@@ -87,4 +124,21 @@ void UFluidNinjaCppComponent::CoreFluidsimOPs()
         Draw(MI_PressureCycle2, TEXT("RT_PressureDivergence"));
         MI_PressureCycle2->SetScalarParameterValue(TEXT("KernelMult"), Kernel);
     }
+}
+
+void UFluidNinjaCppComponent::StepExternalParticleGrid(float DeltaTime, UTextureRenderTarget2D* ParticleGrid,
+    UTextureRenderTarget2D* Feedback, UTextureRenderTarget2D* Surface)
+{
+    if (!WaterPreset || SimulationMode != EFluidNinjaSimulationMode::CanvasFLIP || !ParticleGrid || !Feedback || !Surface) return;
+    const auto& C = WaterPreset->FlipSurface;
+    const float Dt = FMath::Clamp(DeltaTime,0.f,.05f);
+    const FVector4f Step(Dt,C.Flip,FMath::Exp(-C.Damping*Dt),C.Life);
+    auto* Input = ParticleGrid->GameThread_GetRenderTargetResource();
+    auto* Output = Surface->GameThread_GetRenderTargetResource();
+    auto* Delta = Feedback->GameThread_GetRenderTargetResource();
+    ENQUEUE_RENDER_COMMAND(NinjaParticleGridProjection)([Input,Output,Delta,Step,G=C.Gravity,I=C.Iterations](FRHICommandListImmediate& Cmd)
+    {
+        StepNinjaCanvasFlip(Cmd,Output->GetRenderTargetTexture(),{},{},Step,G,FMath::Clamp(I,1,48),
+            Input->GetRenderTargetTexture(),Delta->GetRenderTargetTexture());
+    });
 }

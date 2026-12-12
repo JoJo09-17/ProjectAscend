@@ -7,6 +7,8 @@
 #include "Combat/AscendMeleeCombatComponent.h"
 #include "Combat/AscendMeleeProfile.h"
 #include "Character/Base/AscendCharacterBase.h"
+#include "Combat/AscendPlayer3CComponent.h"
+#include "Combat/AscendPlayer3CProfile.h"
 
 float UAscendSaberAnimInstance::CalculateMovementDirection(const FVector& Velocity, const FRotator& Facing)
 {
@@ -20,20 +22,30 @@ void UAscendSaberAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const APawn* Owner = TryGetPawnOwner();
 	if (!Owner) { bSaberShouldMove = false; return; }
 	const FVector Velocity = Owner->GetVelocity();
+	const auto* Controls = Owner->FindComponentByClass<UAscendPlayer3CComponent>();
+	const float ReferenceSpeed = Controls ? Controls->GetSettings().LocomotionReferenceSpeed : 600.f;
+	SaberLocomotionPlayRate = FMath::Clamp(Velocity.Size2D() / FMath::Max(1.f, ReferenceSpeed), 1.f, 3.f);
 	const bool bWasMoving = bSaberShouldMove;
 	const float OldDirection = SaberMovementDirection;
 	const bool bOldCombat = bSaberCombatPose;
-	// Continue the moving pose during braking; releasing input is not yet idle.
-	bSaberShouldMove = Velocity.SizeSquared2D() > FMath::Square(3.f);
-	if (bSaberShouldMove)
-	{
-		SaberMovementDirection = CalculateMovementDirection(Velocity, Owner->GetActorRotation());
-	}
 	const auto* Combat = Owner->FindComponentByClass<UAscendMeleeCombatComponent>();
 	const UAscendMeleeProfile* Profile = Combat ? Combat->Profile.Get() : nullptr;
-	if (!Profile) { return; }
 	const auto* Character = Cast<ACharacter>(Owner);
 	const auto* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+	// Continue the moving pose during braking; releasing input is not yet idle.
+	bSaberShouldMove = Velocity.SizeSquared2D() > FMath::Square(3.f);
+	// A direction reversal briefly crosses zero velocity even though the stick is held.
+	const bool bArcherStride = Profile && Profile->CombatStyle == EAscendCombatProfileStyle::Archer &&
+		Movement && Movement->IsMovingOnGround() && !Movement->GetCurrentAcceleration().IsNearlyZero();
+	bSaberShouldMove |= bArcherStride;
+	if (bSaberShouldMove)
+	{
+		const FVector& Travel = bArcherStride && Velocity.SizeSquared2D() < FMath::Square(3.f)
+			? Movement->GetCurrentAcceleration() : Velocity;
+		SaberMovementDirection = CalculateMovementDirection(Travel, Owner->GetActorRotation());
+	}
+	if (!Profile) { return; }
+	SaberCombatPoseBlendTime = FMath::Max(.01f, Profile->CombatPoseBlendTime);
 	const bool bFalling = Movement && Movement->IsFalling();
 	const auto* AscendCharacter = Cast<AAscendCharacterBase>(Owner);
 	const bool bDead = AscendCharacter && AscendCharacter->IsDead();
@@ -116,7 +128,8 @@ void UAscendSaberAnimInstance::PlayLocomotionTransition(UAnimSequence* Sequence,
 	if (!Sequence) { return; }
 	const FName Slot = Profile->CombatStyle == EAscendCombatProfileStyle::Archer ? TEXT("ArcherLocomotionSlot") : TEXT("SaberLocomotionSlot");
 	LocomotionMontage = PlaySlotAnimationAsDynamicMontage(Sequence, Slot,
-		Profile->LocomotionTransitionBlendTime, Profile->LocomotionTransitionBlendTime, 1.f, 1);
+		Profile->LocomotionTransitionBlendTime, Profile->LocomotionTransitionBlendTime,
+		FMath::Max(.1f, Profile->LocomotionTransitionPlayRate), 1);
 	bTransitionWasMoving = bSaberShouldMove;
 	bTransitionWasRunning = TryGetPawnOwner() && TryGetPawnOwner()->GetVelocity().Size2D() >= Profile->WalkRunThreshold;
 	TransitionDirection = SaberMovementDirection;

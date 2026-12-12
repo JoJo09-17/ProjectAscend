@@ -1,10 +1,14 @@
 #include "FluidNinjaCppComponent.h"
+#include "FluidNinjaTraceQuery.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Kismet/KismetSystemLibrary.h"
 
 void UFluidNinjaCppComponent::DynamicSimspeedAndWorldOffsetAdjustment()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_DynamicSimspeedAndWorldOffsetAdjustment);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, DynamicSimspeedAndWorldOffsetAdjustmentMs);
     if (!TraceMeshComponent) return;
     TraceMeshLastPos = TraceMeshPos;
     TraceMeshParentLastPos = TraceMeshParentPos;
@@ -40,10 +44,10 @@ void UFluidNinjaCppComponent::DynamicSimspeedAndWorldOffsetAdjustment()
     }
     Offset = TraceMeshComponent->GetComponentQuat().UnrotateVector(Offset);
     if (QuantizerStepSize == -2) Offset *= OffsetFromSimAreaMotion * 0.001;
-    if (QuantizerStepSize == -3) Offset = FVector::ZeroVector;
+    if (QuantizerStepSize == -3 || UsesViewportUV() || !bFollowCanvasMovement) Offset = FVector::ZeroVector;
     // Despite its name the Blueprint's TraceMeshDeltaPos is an accumulated UV offset.
     TraceMeshDeltaPos += Offset;
-    if (!EnablePainterDoubleBuffering && !TraceMeshLastPos.IsNearlyZero(0.0001) && !TraceMeshPos.Equals(TraceMeshLastPos, 0.0001)) InputFeedback = 0;
+    if (bFollowCanvasMovement && !EnablePainterDoubleBuffering && !TraceMeshLastPos.IsNearlyZero(0.0001) && !TraceMeshPos.Equals(TraceMeshLastPos, 0.0001)) InputFeedback = 0;
     TArray<UMaterialInstanceDynamic*> Targets = {MI_CollisionPainterOffset, QuantizerStepSize < 1 ? MI_Null : MI_CollisionPainterLine, MI_CollisionPainterDot};
     if (!SimplePainterMode) Targets.Append({MI_CompositeAndGradient, MI_PressureCycle1, MI_PressureCycle2, MI_Divergence});
     for (UMaterialInstanceDynamic* M : Targets)

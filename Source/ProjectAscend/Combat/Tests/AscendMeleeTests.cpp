@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Character/Player/AscendPlayerState.h"
 #include "Combat/AscendMeleeCombatComponent.h"
 #include "Character/Base/AscendCharacterBase.h"
 #include "Character/Enemy/AscendEnemyCharacter.h"
@@ -86,6 +87,7 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Ranged recovery discards buffered movement"), Actor->GetPendingMovementInputVector().IsNearlyZero());
 		}
 		Combat->Profile = NewObject<UAscendMeleeProfile>(Actor);
+		Combat->Profile->CombatStyle = EAscendCombatProfileStyle::Fighter;
 		Combat->Profile->AttackSpeedMultiplier = 2.f;
 		TestEqual(TEXT("Combat profile configures double attack speed"), Actor->GetCombatAttackSpeed(), 2.f);
 		Combat->Profile->AttackSpeedMultiplier = 0.f;
@@ -113,9 +115,23 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Dodge releases melee lock before applying movement"), Movement->MovementMode == MOVE_Walking);
 	}
 	AAscendPlayerController* Controller = World->SpawnActor<AAscendPlayerController>();
+	Source->SetPlayerState(World->SpawnActor<AAscendPlayerState>());
 	Controller->Possess(Source);
 	Controller->bUsingGamepad = true;
 	Controller->LockedTarget = Target;
+	Target->SetActorLocation(FVector::ZeroVector);
+	Target->SetActorRotation(FRotator::ZeroRotator);
+	Source->SetActorLocation(FVector(-500,0,0));
+	TestTrue(TEXT("A locked finisher can blink to collision-safe space behind its target"), Controller->BlinkBehindLockedTarget(110.f,1200.f));
+	TestTrue(TEXT("The blink lands behind the target"), Source->GetActorLocation().Equals(FVector(-110,0,0),2.f));
+	TestTrue(TEXT("The blink leaves the attacker facing the target's back"), Source->GetActorForwardVector().Equals(FVector::ForwardVector,.01f));
+	Controller->LockedTarget.Reset();
+	TestFalse(TEXT("A finisher never guesses a target when explicit lock is absent"), Controller->BlinkBehindLockedTarget(110.f,1200.f));
+	Controller->LockedTarget = Target;
+	// TeleportTo updates floor state; restore this shared fixture before the existing attack tests.
+	Source->SetActorLocation(FVector(-500,0,0));
+	Source->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	Source->GetCharacterMovement()->StopMovementImmediately();
 	Source->MeleeCombat->Profile->CombatStyle = EAscendCombatProfileStyle::Archer;
 	Target->SetActorLocation(Source->GetActorLocation() + FVector(0,200,100));
 	Source->SetActorRotation(FRotator(0,180,0));
@@ -137,7 +153,7 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Further attacks cannot turn a character while a ranged montage is active"), Source->GetActorForwardVector().Equals(FVector::RightVector, 0.001f));
 	Source->TryInterruptNormalAttack();
 	Controller->FireHeavyAttack();
-	TestTrue(TEXT("Ranged heavy attack updates facing for its new attack direction"), Source->GetActorForwardVector().Equals(FVector::ForwardVector, 0.001f));
+	TestTrue(TEXT("A zero-charge tap leaves facing untouched"), Source->GetActorForwardVector().Equals(FVector::RightVector, 0.001f));
 	Source->ActiveRangedMontage = LockedMontage;
 	Source->bRangedHeavyAttack = false;
 	Source->MeleeCombat->LockAttackMovement();
@@ -163,8 +179,8 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 	UAscendMeleeProfile* ArcherProfile = LoadObject<UAscendMeleeProfile>(nullptr, TEXT("/Game/Combat/Melee/Profiles/DA_Archer_Manny.DA_Archer_Manny"));
 	USkeletalMesh* MannyMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
 	UClass* MannyAnimClass = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny_C"));
-	TestTrue(TEXT("Authored Archer profile contains all four normal attack montages"), ArcherProfile && ArcherProfile->RangedLightMontages.Num() == 4);
-	if (ArcherProfile && ArcherProfile->RangedLightMontages.Num() == 4 && MannyMesh && MannyAnimClass)
+	TestTrue(TEXT("Authored Archer profile contains all four normal attack montages"), ArcherProfile && ArcherProfile->GetRangedStageCount(false) == 4);
+	if (ArcherProfile && ArcherProfile->GetRangedStageCount(false) == 4 && MannyMesh && MannyAnimClass)
 	{
 		Source->MeleeCombat->Profile = ArcherProfile;
 		Source->GetMesh()->SetSkeletalMesh(MannyMesh);
@@ -180,14 +196,14 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 		};
 		int32 ExpectedShots = CountShots();
 		Controller->FireLightAttack();
-		for (int32 Index = 0; Anim && Index < 4; ++Index)
+		for (int32 Index = 0; Anim && Index < 3; ++Index)
 		{
-			UAnimMontage* ExpectedMontage = ArcherProfile->RangedLightMontages[Index];
+			UAnimMontage* ExpectedMontage = ArcherProfile->GetRangedStage(false,Index).Montage;
 			TestEqual(FString::Printf(TEXT("Normal combo stage %d plays its distinct authored montage"), Index + 1), Source->ActiveRangedMontage.Get(), ExpectedMontage);
 			TestTrue(TEXT("Each combo stage keeps movement disabled"), Source->MeleeCombat->IsAttackMovementLocked() && Source->GetCharacterMovement()->MovementMode == MOVE_Walking);
 			TestEqual(TEXT("Pressing attack does not emit before the release notify"), CountShots(), ExpectedShots);
 			Controller->FireLightAttack();
-			TestTrue(TEXT("A click during a normal attack buffers one follow-up"), Controller->bQueuedRangedLight);
+			TestTrue(TEXT("A click during a normal attack buffers one follow-up"), Controller->bQueuedRangedAttack);
 			TestEqual(TEXT("Buffered input does not restart the active animation"), Source->ActiveRangedMontage.Get(), ExpectedMontage);
 			const FVector Timing = UAscendMeleeEditorLibrary::GetRangedTiming(ExpectedMontage);
 			FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(ExpectedMontage);
@@ -205,7 +221,7 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 			const float ComboDelta = (Timing.Y - Instance->GetPosition()) / Rate + 0.002f;
 			Instance->UpdateWeight(ComboDelta);
 			Instance->Advance(ComboDelta, nullptr, false);
-			TestEqual(TEXT("A buffered attack advances at the combo window before the old montage ends"), Source->ActiveRangedMontage.Get(), ArcherProfile->RangedLightMontages[(Index+1)%4].Get());
+			TestEqual(TEXT("A buffered attack advances at the combo window before the old montage ends"), Source->ActiveRangedMontage.Get(), ArcherProfile->GetRangedStage(false,(Index+1)%3).Montage.Get());
 			TestTrue(TEXT("Blending between attacks never releases movement"), Source->MeleeCombat->IsAttackMovementLocked() && Source->GetCharacterMovement()->MovementMode == MOVE_Walking);
 			Source->OnRangedAttackEnded(ExpectedMontage, true);
 			TestTrue(TEXT("The old montage ending cannot unlock the new combo stage"), Source->IsRangedAttacking() && Source->MeleeCombat->IsAttackMovementLocked() && Source->GetCharacterMovement()->MovementMode == MOVE_Walking);
@@ -214,35 +230,36 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 			StaleNotify->BranchingPointNotify(Payload);
 			TestEqual(TEXT("A stale montage instance cannot emit the new stage's shot"), CountShots(), ExpectedShots);
 		}
-		TestEqual(TEXT("The combo loops back to stage one after all four stages"), Source->ActiveRangedMontage.Get(), ArcherProfile->RangedLightMontages[0].Get());
+		TestEqual(TEXT("The combo loops back to stage one after the three light stages"), Source->ActiveRangedMontage.Get(), ArcherProfile->GetRangedStage(false,0).Montage.Get());
 		Controller->FireLightAttack();
 		Source->TryInterruptNormalAttack();
-		TestFalse(TEXT("Interruption discards the buffered combo request"), Controller->bQueuedRangedLight);
+		TestFalse(TEXT("Interruption discards the buffered combo request"), Controller->bQueuedRangedAttack);
 		Controller->ExecuteQueuedRangedAttack();
 		TestFalse(TEXT("No queued shot restarts after a dodge interruption"), Source->IsRangedAttacking());
-		Source->ReleaseRangedShot(ArcherProfile->RangedLightMontages[0]);
+		Source->ReleaseRangedShot(ArcherProfile->GetRangedStage(false,0).Montage);
 		TestEqual(TEXT("Cancelling before release prevents the pending shot"), CountShots(), ExpectedShots);
 		TestTrue(TEXT("Cancelling the combo restores walking"), Source->GetCharacterMovement()->MovementMode == MOVE_Walking);
 		Controller->FireLightAttack();
 		Controller->FireLightAttack();
-		Controller->QueuedRangedInputTime -= ArcherProfile->RangedInputBufferDuration + 0.01;
+		Anim->Montage_SetPosition(Source->ActiveRangedMontage.Get(), UAscendMeleeEditorLibrary::GetRangedTiming(Source->ActiveRangedMontage.Get()).Z + .01f);
+		Controller->QueuedRangedExpiresAt = World->GetTimeSeconds() - .01;
 		Controller->ExecuteQueuedRangedAttack();
-		TestFalse(TEXT("Expired input is discarded instead of firing an unwanted follow-up"), Controller->bQueuedRangedLight);
-		TestEqual(TEXT("Expiring input leaves the current attack playing"), Source->ActiveRangedMontage.Get(), ArcherProfile->RangedLightMontages[0].Get());
+		TestFalse(TEXT("Expired input is discarded instead of firing an unwanted follow-up"), Controller->bQueuedRangedAttack);
+		TestEqual(TEXT("Expiring input leaves the current attack playing"), Source->ActiveRangedMontage.Get(), ArcherProfile->GetRangedStage(false,0).Montage.Get());
 		Source->TryInterruptNormalAttack();
 		Controller->FireHeavyAttack(0.5f);
-		TestEqual(TEXT("Heavy attack uses its own montage"), Source->ActiveRangedMontage.Get(), ArcherProfile->RangedHeavyMontage.Get());
-		TestFalse(TEXT("Heavy timing is independent of normal combo montages"), ArcherProfile->RangedLightMontages.Contains(ArcherProfile->RangedHeavyMontage));
+		TestEqual(TEXT("Heavy attack uses its own montage"), Source->ActiveRangedMontage.Get(), ArcherProfile->BowReleaseMontage.Get());
+		TestFalse(TEXT("Heavy timing is independent of normal combo montages"), ArcherProfile->RangedLightMontages.Contains(ArcherProfile->BowReleaseMontage));
 		TestEqual(TEXT("Heavy attack waits for its release event"), CountShots(), ExpectedShots);
-		if (FAnimMontageInstance* HeavyInstance = Anim->GetActiveInstanceForMontage(ArcherProfile->RangedHeavyMontage))
+		if (FAnimMontageInstance* HeavyInstance = Anim->GetActiveInstanceForMontage(ArcherProfile->BowReleaseMontage))
 		{
-			const float HeavyRelease = UAscendMeleeEditorLibrary::GetRangedTiming(ArcherProfile->RangedHeavyMontage).X;
+			const float HeavyRelease = UAscendMeleeEditorLibrary::GetRangedTiming(ArcherProfile->BowReleaseMontage).X;
 			const float Delta = HeavyRelease / Source->GetCombatAttackSpeed() + .002f;
 			HeavyInstance->UpdateWeight(Delta);
 			HeavyInstance->Advance(Delta, nullptr, false);
 			++ExpectedShots;
 			TestEqual(TEXT("Heavy release emits one arrow"), CountShots(), ExpectedShots);
-			Source->ReleaseRangedShot(ArcherProfile->RangedHeavyMontage);
+			Source->ReleaseRangedShot(ArcherProfile->BowReleaseMontage);
 			TestEqual(TEXT("Heavy release cannot emit duplicate arrows"), CountShots(), ExpectedShots);
 			bool FoundPiercingArrow = false;
 			for (TActorIterator<AAscendRangedProjectile> It(World); It; ++It)
@@ -262,11 +279,11 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Configured heavy attack emits a piercing arrow"), FoundPiercingArrow);
 		}
 		else { AddError(TEXT("Heavy montage did not initialize")); }
-		Anim->Montage_Stop(0.f, ArcherProfile->RangedHeavyMontage);
-		Source->OnRangedAttackEnded(ArcherProfile->RangedHeavyMontage, true);
+		Anim->Montage_Stop(0.f, ArcherProfile->BowReleaseMontage);
+		Source->OnRangedAttackEnded(ArcherProfile->BowReleaseMontage, true);
 		// Apply the actual fourth-stage root delta through character physics.
 		const FAnimExtractContext ExtractContext;
-		const FTransform RootDelta = ArcherProfile->RangedLightMontages[3]->ExtractRootMotionFromTrackRange(0.f, 1.5f, ExtractContext);
+		const FTransform RootDelta = ArcherProfile->GetRangedStage(false,3).Montage->ExtractRootMotionFromTrackRange(0.f, 1.5f, ExtractContext);
 		TestTrue(TEXT("Archer roll retains authored root displacement"), RootDelta.GetTranslation().Size2D() > 50.f);
 		auto* Movement = Source->GetCharacterMovement();
 		Movement->RemoveRootMotionSource(TEXT("GamepadDodge"));
@@ -290,14 +307,25 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 		Fighter->GetMesh()->SetSkeletalMesh(MannyMesh);
 		Fighter->GetMesh()->SetAnimInstanceClass(MannyAnimClass);
 		Combat->Profile = DuplicateObject<UAscendMeleeProfile>(SaberProfile, Fighter);
+		// This legacy loop checks the four logical combo ordinals; the dedicated
+		// Saber test covers the three separate presses within light ordinal three.
+		Combat->Profile->LightThirdFollowUps.Empty();
+		// Exercise the generic looping route here; MixedCombo separately verifies
+		// Saber's terminal light-to-heavy priority and redundant light presses.
+		Combat->Profile->bPrioritizeLightFourthHeavyFollowUp = false;
 		Combat->CreateWeapon();
 		auto* AuthoredSword = Cast<UStaticMeshComponent>(Combat->WeaponVisual);
-		TestTrue(TEXT("Saber equips the pack sword instead of the procedural fallback"), AuthoredSword && SaberProfile->WeaponAttachments.Num() == 1 && AuthoredSword->GetStaticMesh() == SaberProfile->WeaponAttachments[0].StaticMesh);
+		const UStaticMesh* KatanaSword = LoadObject<UStaticMesh>(nullptr,
+			TEXT("/Game/ArtAsset/Animations/Katana_Animations/Demo/Mannequin_UE4/Character/Mesh/Katana_sword.Katana_sword"));
+		TestTrue(TEXT("Saber equips the authored Katana instead of the old sword or procedural fallback"),
+			AuthoredSword && KatanaSword && SaberProfile->WeaponAttachments.Num() == 1 && AuthoredSword->GetStaticMesh() == KatanaSword);
 		if (AuthoredSword)
 		{
 			const FTransform Blade = Combat->GetBladeTransform();
-			TestTrue(TEXT("Blade collision follows the sword's authored long axis"), Blade.GetRotation().GetAxisX().Equals(AuthoredSword->GetComponentQuat().GetAxisY(), .001f));
-			TestTrue(TEXT("Blade center matches the visual blade"), Blade.GetLocation().Equals(AuthoredSword->GetComponentTransform().TransformPosition(FVector(0,90,0)), .01f));
+			TestTrue(TEXT("Blade collision follows the Katana's authored local Z axis"),
+				Blade.GetRotation().GetAxisX().Equals(AuthoredSword->GetComponentQuat().GetAxisZ(), .001f));
+			TestTrue(TEXT("Blade center matches the Katana's guard-to-tip trace"),
+				Blade.GetLocation().Equals(AuthoredSword->GetComponentTransform().TransformPosition(FVector(0,0,50)), .01f));
 		}
 		Fighter->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 		Fighter->GetAbilitySystemComponent()->InitAbilityActorInfo(Fighter, Fighter);
@@ -315,7 +343,8 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 			TestNotNull(TEXT("Melee montage instance is active"), OldInstance);
 			if (!OldInstance) { break; }
 			const float OpenTime = Combat->GetComboTransitionTime();
-			TestTrue(TEXT("Combo opens well before the full recovery ends"), OpenTime < OldMontage->GetPlayLength() * .5f);
+			// The second Katana light clip is short: its preserved hit window ends at 56%.
+			TestTrue(TEXT("Combo opens with recovery still available to skip"), OpenTime <= OldMontage->GetPlayLength() - .04f);
 			OldInstance->SetPosition(OpenTime + .01f);
 			Combat->TryAdvanceCombo();
 			TestEqual(TEXT("Combo immediately replaces recovery with next montage"), Combat->CurrentAttack.Montage.Get(), SaberProfile->LightAttacks[(Stage + 1) % 4].Montage.Get());
@@ -390,6 +419,11 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 		}
 		if (HeavyStages.Num() == 4)
 		{
+			for (int32 Stage=0; Stage<HeavyStages.Num(); ++Stage)
+			{
+				TestEqual(TEXT("Only the final heavy stage enables target reposition"), HeavyStages[Stage].bBlinkBehindLockedTarget, Stage==3);
+				TestEqual(TEXT("Only the final heavy montage owns the blink timing notify"), UAscendMeleeEditorLibrary::GetMeleeBlinkNotifyCount(HeavyStages[Stage].Montage), Stage==3 ? 1 : 0);
+			}
 			Combat->Profile->HeavyAttacks = HeavyStages;
 			TestTrue(TEXT("A heavy request starts the heavy chain"), Combat->RequestAttack(true));
 			TestTrue(TEXT("The running chain reports itself as heavy"), Combat->IsHeavyAttacking());
@@ -408,10 +442,11 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 				TestFalse(TEXT("Advancing the heavy chain consumes the buffered press"), Combat->bQueuedFollowUp);
 				TestTrue(TEXT("The heavy chain keeps the ability and movement lock"), Combat->IsAttacking() && Combat->IsAttackMovementLocked() && Combat->IsHeavyAttacking());
 			}
-			// Light presses belong to the light chain and must not join a heavy string.
-			TestFalse(TEXT("A light press cannot join a heavy chain"), Combat->RequestAttack(false));
-			TestFalse(TEXT("The heavy chain ignores the light press"), Combat->bQueuedFollowUp);
-			TestTrue(TEXT("Dodge still refuses to cancel a heavy chain"), !Fighter->TryInterruptNormalAttack() && Combat->IsAttacking());
+			TestTrue(TEXT("Saber accepts light as the next kind during a heavy stage"), Combat->RequestAttack(false));
+			TestTrue(TEXT("The light follow-up is buffered without changing the current heavy stage"), Combat->bQueuedFollowUp && !Combat->bQueuedHeavy && Combat->IsHeavyAttacking());
+			TestTrue(TEXT("Dodge cancels a Saber heavy chain and clears its queued light follow-up"),
+				Fighter->TryInterruptNormalAttack() && !Combat->IsAttacking() && !Combat->bQueuedFollowUp &&
+				!Combat->IsAttackMovementLocked() && !Combat->IsDamageWindowOpen());
 
 			// The last heavy stage is the finisher, exactly like the light chain.
 			Combat->CancelAttack();
@@ -420,23 +455,22 @@ bool FAscendMeleeSweepTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("The heavy chain can start on its final stage"), Combat->RequestAttack(true));
 			TestTrue(TEXT("The final heavy stage is the finisher"), Combat->bCurrentAttackIsFinisher && Combat->IsHeavyAttacking());
 
-			// Switching chains restarts the string instead of continuing the other one.
+			// Cancelling resets the string regardless of which kind is pressed afterwards.
 			Combat->CancelAttack();
 			TestTrue(TEXT("A light chain starts again after the heavy chain"), Combat->RequestAttack(false));
 			TestFalse(TEXT("The restarted chain is a light attack"), Combat->IsHeavyAttacking());
 			TestEqual(TEXT("Switching chains restarts at the light first stage"), Combat->CurrentAttack.Montage.Get(), SaberProfile->LightAttacks[0].Montage.Get());
 			Combat->CancelAttack();
 
-			// While the heavy chain runs, a light press is refused by design: the two strings
-			// stay separate. Releasing the chain must hand the light attack back.
+			// An external interruption drops mixed buffered input and resets the ordinal.
 			// A montage that replaces the swing ends the ability the same way a finished
 			// swing does; this world cannot advance montages itself, so drive that path.
 			Combat->CancelAttack();
 			Combat->bLastAttackWasHeavy = false;
 			Combat->ComboIndex = 0;
 			TestTrue(TEXT("A heavy swing starts before the release check"), Combat->RequestAttack(true));
-			TestFalse(TEXT("A light press during a heavy chain is refused"), Combat->RequestAttack(false));
-			TestFalse(TEXT("The refused light press is not buffered"), Combat->bQueuedFollowUp);
+			TestTrue(TEXT("A light press during a heavy chain is accepted"), Combat->RequestAttack(false));
+			TestTrue(TEXT("The cross-kind press is buffered before interruption"), Combat->bQueuedFollowUp);
 			Anim->Montage_Play(SaberProfile->LightAttacks[0].Montage, 1.f);
 			TestFalse(TEXT("A released heavy chain clears the melee attack state"), Combat->IsAttacking());
 			TestFalse(TEXT("A released heavy chain clears the movement lock"), Combat->IsAttackMovementLocked());

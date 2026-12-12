@@ -72,6 +72,24 @@ bool UAscendMeleeAbility::ContinueAttack(const FAscendMeleeAttack& NextAttack)
 	return false;
 }
 
+bool UAscendMeleeAbility::FinishForMovement(float BlendTime)
+{
+	if (!IsActive() || !ActiveMontageTask) { return false; }
+	auto* Anim = GetCurrentActorInfo()->GetAnimInstance();
+	auto* Instance = Anim ? Anim->GetActiveInstanceForMontage(Attack.Montage) : nullptr;
+	if (!Instance) { return false; }
+	Instance->OnMontageBlendingOutStarted.Unbind();
+	Instance->OnMontageEnded.Unbind();
+	// Disable only this fading instance: a new attack still owns its root motion.
+	Instance->PushDisableRootMotion();
+	ActiveMontageTask->EndTask();
+	ActiveMontageTask = nullptr;
+	Anim->Montage_Stop(FMath::Max(.02f, BlendTime), Attack.Montage);
+	// A completed strike preserves the normal combo/finisher grace period.
+	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
+	return true;
+}
+
 void UAscendMeleeAbility::EndAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
 	FGameplayAbilityActivationInfo ActivationInfo, bool bReplicate, bool bCancelled)
 {

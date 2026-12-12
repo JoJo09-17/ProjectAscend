@@ -17,7 +17,7 @@
 | 移动 | WASD | 左摇杆（`Gamepad_Left2D`） |
 | 切换目标 | — | 右摇杆（`Gamepad_Right2D`） |
 
-技能槽本身是可以为空的：玩家角色的技能集（`BP_AscendPlayerCharacter` 的 `AbilitySet`）目前没有配置任何技能，所以按技能键不会有可见反应——那不代表键位坏了。键盘上的 Q/E/R 走 `IA_AbilitySlot_1/2/3`，与手柄的技能键是同一个能力槽系统。
+Fighter 已通过 `DA_Fighter_Manny → Fighter Skill1` 配置首个连续冲拳技能，使用技能槽 3 的 RT / R 输入；Seq3 中连续按 X 维持，停止输入接 Seq4，详见 `Docs/FighterRushSkill.md`。其他职业的空技能槽仍不会产生动作。键盘上的 Q/E/R 走 `IA_AbilitySlot_1/2/3`，与手柄的技能键使用同一组输入 Tag。
 
 **LT 现在的职责是按住吸取范围内的元素能量球**（`IA_GamepadAbsorbEnergy`），详见 `Docs/ElementalEnergy.md`；技能 3 因此挪到 RT，技能 2 的键位空着。之后要恢复技能 2 只需在 `GAMEPAD_OWNERS` 里给它指定一个空闲键。
 
@@ -48,3 +48,8 @@ python Scripts/RunEditorPython.py Scripts/VerifyCombatInput.py
 ```
 
 输出应包含 13 条 `INPUT_VERIFIED` 与结尾的 `COMBAT_INPUT_VERIFIED: attack buttons X/Y, gamepad keys exclusive`。
+
+
+## B / Sprint (2026-09-21)
+
+B remains exclusively mapped to IA_GamepadDodge. Press starts dodge immediately; continue holding to sprint after the configured delay and dodge movement ends. Release stops sprint intent without triggering another dodge. Settings and camera behavior: [Player3C.md](Player3C.md).

@@ -1,0 +1,136 @@
+#include "/Engine/Public/Platform.ush"
+StructuredBuffer<uint> CellRoots;
+StructuredBuffer<uint> RootMinParticle;
+StructuredBuffer<uint> HitFlashSelection;
+uint HasHitFlashConnectivity;
+#include "/Plugin/AscendSlimeGPU/SlimeMarchingTables.ush"
+
+StructuredBuffer<int4> Blocks;
+StructuredBuffer<float> Density;
+StructuredBuffer<uint> HashSlots;
+StructuredBuffer<int4> CandidateKeys;
+StructuredBuffer<uint> HashToBlock;
+StructuredBuffer<uint> Counters;
+uint HashCapacity;
+#include "/Plugin/AscendSlimeGPU/SlimeReconstructionCommon.ush"
+
+RWBuffer<float> OutputPositions;
+RWBuffer<float4> OutputTangents;
+RWBuffer<float2> OutputUVs;
+RWBuffer<uint> OutputIndices;
+RWBuffer<uint> OutputArgs;
+RWStructuredBuffer<uint> SurfaceCounters;
+uint MaxBlocks;
+uint DispatchGroupsX;
+uint VertexCapacity;
+uint FlipWinding;
+float Threshold;
+float CellSize;
+float SimScale;
+float FloorY;
+float3 GridMin;
+float3 SimOrigin;
+
+static const int3 Corner[8] = {
+    int3(0,0,0), int3(1,0,0), int3(1,1,0), int3(0,1,0),
+    int3(0,0,1), int3(1,0,1), int3(1,1,1), int3(0,1,1)
+};
+static const int2 Edge[12] = {
+    int2(0,1),int2(1,2),int2(2,3),int2(3,0),int2(4,5),int2(5,6),
+    int2(6,7),int2(7,4),int2(0,4),int2(1,5),int2(2,6),int2(3,7)
+};
+groupshared float LocalDensity[512];
+
+float SampleLocal(int3 P)
+{
+    P = clamp(P, 0, 7);
+    return LocalDensity[P.x + 8 * (P.y + 8 * P.z)];
+}
+float SampleLinear(float3 P)
+{
+    int3 A = int3(floor(P));
+    float3 F = P - A;
+    float C00 = lerp(SampleLocal(A), SampleLocal(A+int3(1,0,0)), F.x);
+    float C10 = lerp(SampleLocal(A+int3(0,1,0)), SampleLocal(A+int3(1,1,0)), F.x);
+    float C01 = lerp(SampleLocal(A+int3(0,0,1)), SampleLocal(A+int3(1,0,1)), F.x);
+    float C11 = lerp(SampleLocal(A+int3(0,1,1)), SampleLocal(A+int3(1,1,1)), F.x);
+    return lerp(lerp(C00,C10,F.y), lerp(C01,C11,F.y), F.z);
+}
+
+[numthreads(128,1,1)]
+void EmitSurfaceCS(uint3 Group : SV_GroupID, uint Thread : SV_GroupIndex)
+{
+    uint BlockIndex = Group.x + Group.y * DispatchGroupsX;
+    // Uniform early exit before the group barrier. Never publish partial reconstruction.
+    if (BlockIndex >= min(Counters[0],MaxBlocks) || (Counters[1] & 1u) != 0) return;
+    int3 Key = Blocks[BlockIndex].xyz;
+    int3 MinCoord = Key * 4 - 2;
+    for (uint I=Thread; I<512; I+=128)
+    {
+        int3 Coord = MinCoord + int3(I&7u,(I>>3u)&7u,I>>6u);
+        int Block = SlimeLookupSurfaceBlock(Coord >> 2);
+        int3 Local = Coord & 3;
+        LocalDensity[I] = Block < 0 ? 0.f : Density[uint(Block)*64u + Local.x+4*(Local.y+4*Local.z)];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (Thread >= 125) return;
+    int3 Local = int3(Thread%5u,(Thread/5u)%5u,Thread/25u)+1;
+    int3 Coord = MinCoord + Local;
+    // The CPU implementation also owns the negative edge cells of missing neighbours.
+    if (any(Local < 2) && SlimeLookupSurfaceBlock(Coord >> 2) >= 0) return;
+    float Weights[8];
+    uint Case=0;
+    [unroll] for(uint C=0;C<8;++C)
+    {
+        Weights[C]=SampleLocal(Local+Corner[C]);
+        if(Weights[C]>Threshold) Case |= 1u<<C;
+    }
+    uint Count=0;
+    [unroll] for(uint I=0;I<15;++I) { if(SlimeTriangleEdges[Case*16u+I]>=0) ++Count; }
+    if(Count==0) return;
+    uint Start;
+    InterlockedAdd(SurfaceCounters[0],Count,Start);
+    if(Start+Count>VertexCapacity) { InterlockedOr(SurfaceCounters[1],1u); return; }
+    for(uint I=0;I<Count;++I)
+    {
+        // CPU Triangulate uses 0,2,1; the component optionally reverses that again.
+        uint J=(I/3u)*3u + (FlipWinding!=0 ? I%3u : (I%3u==0 ? 0 : 3u-I%3u));
+        int2 Ends=Edge[SlimeTriangleEdges[Case*16u+J]];
+        float T=(Threshold-Weights[Ends.x])/(Weights[Ends.y]-Weights[Ends.x]);
+        float3 GridPosition=Coord+lerp(float3(Corner[Ends.x]),float3(Corner[Ends.y]),T);
+        float3 P=GridMin+GridPosition*CellSize;
+        float3 WorldP=SimOrigin+float3(P.x,P.z,P.y-FloorY)*SimScale;
+        float3 NPos=GridPosition-MinCoord;
+        float3 N=float3(SampleLinear(NPos-float3(1,0,0))-SampleLinear(NPos+float3(1,0,0)),
+                        SampleLinear(NPos-float3(0,1,0))-SampleLinear(NPos+float3(0,1,0)),
+                        SampleLinear(NPos-float3(0,0,1))-SampleLinear(NPos+float3(0,0,1)));
+        N=dot(N,N)>1e-12 ? normalize(N.xzy) : float3(0,0,1);
+        float3 Tangent=abs(N.z)<.99f ? normalize(cross(float3(0,0,1),N)) : float3(1,0,0);
+        uint V=Start+I;
+        OutputPositions[V*3u]=WorldP.x; OutputPositions[V*3u+1u]=WorldP.y; OutputPositions[V*3u+2u]=WorldP.z;
+        OutputTangents[V*2u]=float4(Tangent,0);
+        OutputTangents[V*2u+1u]=float4(N,1);
+        float FlashToken = 0.f;
+        [branch] if (HasHitFlashConnectivity != 0u && HitFlashSelection[1] != 0u && HitFlashSelection[0] != 0xffffffffu)
+        {
+            int3 Inside = Coord + Corner[Weights[Ends.x] > Threshold ? Ends.x : Ends.y];
+            int InsideBlock = SlimeLookupSurfaceBlock(Inside >> 2);
+            if (InsideBlock >= 0)
+            {
+                int3 L = Inside & 3;
+                uint Root = CellRoots[uint(InsideBlock) * 64u + L.x + 4u * (L.y + 4u * L.z)];
+                if (Root != 0xffffffffu && RootMinParticle[Root] == HitFlashSelection[0]) FlashToken = float(HitFlashSelection[1]);
+            }
+        }
+        OutputUVs[V]=float2(FlashToken,0);
+        OutputIndices[V]=V;
+    }
+}
+
+[numthreads(1,1,1)]
+void FinalizeSurfaceCS(uint3 Id : SV_DispatchThreadID)
+{
+    if((Counters[1]&1u)!=0) SurfaceCounters[1]=1u;
+    OutputArgs[0]=(SurfaceCounters[1]==0u && SurfaceCounters[0]<=VertexCapacity) ? SurfaceCounters[0] : 0u;
+    OutputArgs[1]=1u; OutputArgs[2]=0u; OutputArgs[3]=0u; OutputArgs[4]=0u;
+}

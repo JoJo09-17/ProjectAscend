@@ -59,6 +59,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Ascend|Spawning")
 	void SpawnConfiguredMonsters();
 
+	/** Configure a deferred/unused spawner before BeginPlay. Live encounters cannot be reset. */
+	UFUNCTION(BlueprintCallable, Category = "Ascend|Spawning")
+	void ConfigureEncounter(const TArray<FAscendMonsterSpawnEntry>& Entries, int32 Seed, bool bAutoSpawn = false);
+
 	UFUNCTION(BlueprintPure, Category = "Ascend|Spawning")
 	int32 GetAliveMonsterCount() const;
 

@@ -22,13 +22,13 @@ STICK_ACTIONS = {'IA_GamepadMove', 'IA_GamepadSwitchTarget'}
 GAMEPAD_OWNERS = {
     'IA_GamepadMove': ('Gamepad_Left2D',),
     'IA_GamepadSwitchTarget': ('Gamepad_Right2D',),
-    # Light attack sits on X with LB kept as a secondary button.
-    'IA_GamepadLightAttack': ('Gamepad_FaceButton_Left', 'Gamepad_LeftShoulder'),
+    # X is the light attack; LB owns the second skill slot.
+    'IA_GamepadLightAttack': ('Gamepad_FaceButton_Left',),
     'IA_GamepadHeavyAttack': ('Gamepad_FaceButton_Top',),
     'IA_GamepadDodge': ('Gamepad_FaceButton_Right',),
     'IA_GamepadSkill1': ('Gamepad_RightShoulder',),
-    # Skill2 is intentionally unbound for now: the triggers drive absorb (LT) and skill3 (RT).
-    'IA_GamepadSkill2': (),
+    # LB is Skill2; the triggers drive absorb (LT) and skill3 (RT).
+    'IA_GamepadSkill2': ('Gamepad_LeftShoulder',),
     'IA_GamepadSkill3': ('Gamepad_RightTriggerAxis',),
     # Hold LT to pull in nearby elemental energy orbs.
     'IA_GamepadAbsorbEnergy': ('Gamepad_LeftTriggerAxis',),

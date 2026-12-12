@@ -3,6 +3,8 @@
 #include "FluidNinjaPresetAsset.h"
 #include "FluidNinjaWaterPreset.h"
 #include "FluidNinjaWaterSimulation.h"
+#include "FluidNinjaTraceQuery.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -21,6 +23,8 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Engine/LatentActionManager.h"
+#include "AscendWindNinjaBridge.h"
+#include "SceneView.h"
 
 UFluidNinjaCppComponent::UFluidNinjaCppComponent()
 {
@@ -40,9 +44,10 @@ void UFluidNinjaCppComponent::BeginPlay()
     // SetTraceMeshProperties retries that binding after a 0.1s latent delay.
     // Keep the same startup boundary for the native container, while explicit
     // InitializeSimulation calls (including controlled tests) stay synchronous.
-    StartupPending = true;
+    StartupPending = !bTraceMeshReadyAtSpawn || !TraceMeshComponent;
     SamplingFPS = MaxSamplingFPS;
     TickRateCustom = 1.0 / FMath::Max(1, MaxSamplingFPS);
+    if (!StartupPending) return; // RunScheduledSimulation initializes on the first eligible tick.
     UKismetSystemLibrary::Delay(this, 0.1f, FLatentActionInfo(0, 11001, TEXT("CompleteStartup"), this));
 }
 
@@ -55,7 +60,8 @@ void UFluidNinjaCppComponent::CompleteStartup(int32 Linkage)
 void UFluidNinjaCppComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
     RestoreCameraFacingRotationInheritance();
-    GetWorld()->GetLatentActionManager().RemoveActionsForObject(this);
+    // GC can finish component teardown after a transient/preview world is gone.
+    if (UWorld* World = GetWorld()) { World->GetLatentActionManager().RemoveActionsForObject(this); }
     StartupPending = false;
     CustomTickStarted = false;
     if (NiagaraBasedPainter) { NiagaraBasedPainter->DestroyComponent(); NiagaraBasedPainter = nullptr; }
@@ -63,8 +69,12 @@ void UFluidNinjaCppComponent::EndPlay(const EEndPlayReason::Type Reason)
     PendingInjections.Reset();
     RenderTargetsMap.Reset();
     WaterSimulation = nullptr;
+    WindPainterScratch = nullptr;
+    LastWindMotorCount = 0;
     OwnerTrackIds.Reset(); OwnerTrackPositions.Reset();
     InitDone = false;
+    StopScreenFireCapture();
+    StencilView.Reset();
     Super::EndPlay(Reason);
 }
 
@@ -75,9 +85,10 @@ UTextureRenderTarget2D* UFluidNinjaCppComponent::FindRenderTarget(const TCHAR* N
 }
 
 // Original material packs velocity and density into the same composite texture.
-UTextureRenderTarget2D* UFluidNinjaCppComponent::GetDensityRenderTarget() const { return SimulationMode == EFluidNinjaSimulationMode::SideViewWater ? (WaterSimulation ? WaterSimulation->GetBuffer() : nullptr) : FindRenderTarget(SimplePainterMode && !EnablePainterDoubleBuffering ? TEXT("RT_Painter") : TEXT("RT_Composite")); }
+UTextureRenderTarget2D* UFluidNinjaCppComponent::GetDensityRenderTarget() const { return UsesWaterSolver() ? (WaterSimulation ? WaterSimulation->GetBuffer() : nullptr) : FindRenderTarget(SimplePainterMode && !EnablePainterDoubleBuffering ? TEXT("RT_Painter") : TEXT("RT_Composite")); }
 UTextureRenderTarget2D* UFluidNinjaCppComponent::GetVelocityRenderTarget() const { return GetDensityRenderTarget(); }
 UTextureRenderTarget2D* UFluidNinjaCppComponent::GetOutputRenderTarget() const { return FindRenderTarget(TEXT("RT_Output")); }
+UTextureRenderTarget2D* UFluidNinjaCppComponent::GetWindInputRenderTarget() const { return WindPainterScratch; }
 
 void UFluidNinjaCppComponent::LoadPreset(UDataTable* Table)
 {
@@ -100,6 +111,37 @@ void UFluidNinjaCppComponent::LoadPresetAsset(UFluidNinjaPresetAsset* Asset)
     LoadedDataTable = nullptr;
     LoadedPresetAsset = Asset;
     ApplyPresetValues(Asset->GetPresetValues(), Asset->SourceDirectory, Asset);
+    ResolveScalarOverrides();
+}
+
+bool UFluidNinjaCppComponent::ApplyRuntimePreset(UFluidNinjaPresetAsset* Preset, UMaterialInterface* OutputMaterial, bool bClearSimulation)
+{
+    if (!IsValid(Preset) || !IsValid(OutputMaterial) || Cast<UMaterialInstanceDynamic>(OutputMaterial) ||
+        SimulationMode != EFluidNinjaSimulationMode::SmokeFire) return false;
+    DefaultPresetAsset = Preset;
+    OutputMaterialSelected = OutputMaterials.AddUnique(OutputMaterial);
+    LoadPresetAsset(Preset);
+    if (!InitDone) return true; // CompleteStartup/StepSimulation applies this selection normally.
+
+    // Refresh texture inputs as well as scalars. Do not reinitialize the simulation:
+    // that would replace buffers, reset canvas motion and restart Niagara painters.
+    CreateDynamicMaterialInstances();
+    SetAdditionalFluidsimParams();
+    ForwardPainterScalars();
+    CreateOutputMaterials(false);
+    if (bClearSimulation)
+    {
+        ResetSimulation();
+        OwnerTrackIds.Reset(); OwnerTrackPositions.Reset();
+        PositionArray.Reset(); LastPositionArray.Reset(); VelocityArray.Reset(); BrushSizeArray.Reset();
+        LastPainterTrackIds.Reset();
+        // The shared Niagara input is external to RenderTargetsMap. Discard the old
+        // element's queued stamps, but keep the same RT and all producer bindings.
+        if (UseRenderTargetAsInput && IsValid(InputRenderTarget))
+            UKismetRenderingLibrary::ClearRenderTarget2D(this, Cast<UTextureRenderTarget2D>(InputRenderTarget),
+                SignedVelocityRenderTargetInput ? FLinearColor::Transparent : FLinearColor(0.5f, 0.5f, 0.f, 0.f));
+    }
+    return true;
 }
 
 void UFluidNinjaCppComponent::ApplyPresetValues(const TMap<FString,FString>& Values, const FString& Directory, UFluidNinjaPresetAsset* Asset)
@@ -189,6 +231,8 @@ UStaticMeshComponent* UFluidNinjaCppComponent::ResolveTraceMesh() const
 void UFluidNinjaCppComponent::InitializeSimulation()
 {
     InitDone = false;
+    WindPainterScratch = nullptr;
+    LastWindMotorCount = 0;
     if (!GetWorld() || ResolutionX < 1 || ResolutionY < 1) return;
     OwnerTrackIds.Reset(); OwnerTrackPositions.Reset(); NextOwnerTrackId = 1000000;
     TraceMeshComponent = ResolveTraceMesh();
@@ -197,7 +241,7 @@ void UFluidNinjaCppComponent::InitializeSimulation()
         UE_LOG(LogTemp, Warning, TEXT("FluidNinja %s: select a TraceMeshReference on the owning actor before initializing."), *GetPathName());
         return;
     }
-    if (SimulationMode == EFluidNinjaSimulationMode::SideViewWater)
+    if (UsesWaterSolver())
     {
         if (NiagaraBasedPainter) { GetOwner()->RemoveInstanceComponent(NiagaraBasedPainter); NiagaraBasedPainter->DestroyComponent(); NiagaraBasedPainter = nullptr; }
         RenderTargetsMap.Reset(); PendingInjections.Reset();
@@ -211,7 +255,7 @@ void UFluidNinjaCppComponent::InitializeSimulation()
         SamplingFPS = MaxSamplingFPS;
         TickRateCustom = 1.0 / FMath::Max(1, MaxSamplingFPS);
         LoadedPresetAsset = nullptr; LoadedDataTable = nullptr;
-        InitDone = WaterSimulation->Initialize(WaterPreset, TraceMeshComponent);
+        InitDone = WaterSimulation->Initialize(WaterPreset, TraceMeshComponent, SimulationMode == EFluidNinjaSimulationMode::FLIPWater);
         MI_Output = WaterSimulation->GetMaterial();
         return;
     }
@@ -229,6 +273,9 @@ void UFluidNinjaCppComponent::InitializeSimulation()
         DefaultPresetAsset = LoadObject<UFluidNinjaPresetAsset>(nullptr, TEXT("/Game/FluidNinjaLive/Presets/DA_NinjaLive_Default.DA_NinjaLive_Default"));
         LoadPresetAsset(DefaultPresetAsset);
     }
+    // Signed wind forces need float painter channels. Do this after preset loading,
+    // before targets are allocated; 8-bit simple painters would clip negative wind.
+    if (bReceiveWindMotors && SimplePainterMode) { Force8bitSimplePainterBuffers = false; }
     ResolveTraceChannels();
     if (TraceMeshComponent)
     {
@@ -267,7 +314,13 @@ void UFluidNinjaCppComponent::InitializeSimulation()
     // ProximityActivation-MasterVars-Quantizer-OutMat forces this at runtime,
     // even when the authored instance checkbox is false (notably simple painters).
     if (UsePAINTER_V2_ToTrackObjects && !SingleTargetMode_LEGACY) EnablePainterDoubleBuffering = true;
-    for (const FString& Name : RenderTargetsList)
+    TArray<FString> Targets = RenderTargetsList;
+    if (SimulationMode == EFluidNinjaSimulationMode::CanvasFLIP)
+    {
+        SimplePainterMode = false;
+        Targets.Append({TEXT("RT_FlipMarkers"),TEXT("RT_FlipMass")});
+    }
+    for (const FString& Name : Targets)
     {
         if (Name == TEXT("RT_Output") && !Make1stOutputAvailableFor2ndOutput && !Make1stOutputAvailableForNiagara) continue;
         if (Name == TEXT("RT_DensityInputMaterial") && (SimplePainterMode || (InputMaterials.IsEmpty() && !InputSceneCaptureCamera))) continue;
@@ -292,6 +345,7 @@ void UFluidNinjaCppComponent::InitializeSimulation()
             if (Force2xResolutionOutputBuffer) { Width *= 2; Height *= 2; }
         }
         if (SimplePainterMode && Force8bitSimplePainterBuffers && !UsePAINTER_V2_ToTrackObjects && (Name == TEXT("RT_Composite") || Name == TEXT("RT_Painter"))) RT->RenderTargetFormat = RTF_RGBA8;
+        if (Name.StartsWith(TEXT("RT_Flip"))) RT->RenderTargetFormat = RTF_RGBA16f;
         RT->ClearColor = FLinearColor::Black;
         RT->AddressX = RT->AddressY = SimAreaClamp && Name != TEXT("RT_DensityInputMaterial") ? TA_Clamp : TA_Wrap;
         RT->Filter = TF_Bilinear;
@@ -325,7 +379,8 @@ void UFluidNinjaCppComponent::InitializeSimulation()
 
 void UFluidNinjaCppComponent::ResetSimulation()
 {
-    if (SimulationMode == EFluidNinjaSimulationMode::SideViewWater)
+    PreviousViewportProjection.Reset();
+    if (UsesWaterSolver())
     {
         PendingInjections.Reset();
         if (WaterSimulation) WaterSimulation->Reset();
@@ -339,35 +394,131 @@ void UFluidNinjaCppComponent::ResetSimulation()
 
 void UFluidNinjaCppComponent::Draw(UMaterialInterface* Material, const TCHAR* Name)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_MaterialDrawSubmission);
+    TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(Name);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, MaterialDrawSubmissionMs);
+    CSV_CUSTOM_STAT(FluidNinjaOptimization, DrawRequests, 1, ECsvCustomStatOp::Accumulate);
     if (Material && FindRenderTarget(Name)) UKismetRenderingLibrary::DrawMaterialToRenderTarget(this, FindRenderTarget(Name), Material);
 }
 
 void UFluidNinjaCppComponent::StepSimulation(float DeltaTime)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_StepSimulation);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, StepSimulationMs);
     if (DisableComponent || TickBlocker || DeltaTime <= 0.f) return;
     if (ComponentActivatedByPawnProximity && !PawnInsideActivationBounds) return;
     if (StartupPending) return;
     if (!InitDone) InitializeSimulation();
     if (!InitDone) return;
     DeltaSeconds = DeltaTime;
-    if (SimulationMode == EFluidNinjaSimulationMode::SideViewWater)
+    if (UsesWaterSolver())
     {
         if (!WaterSimulation) return;
         for (const FFluidNinjaCppInjection& I : PendingInjections)
         {
             const FVector2D Velocity = I.bExplicitVelocity ? FVector2D(I.ExplicitVelocity.R, I.ExplicitVelocity.G) : (I.UV - I.PreviousUV) / FMath::Max(DeltaTime, 0.001f);
-            WaterSimulation->Inject(I.UV, I.Radius, WaterInteractionAddsLiquid ? I.Density * DeltaTime : 0, Velocity);
+            if (I.Density > 0 && SimulationMode == EFluidNinjaSimulationMode::FLIPWater)
+            {
+                // Preserve the preview's exact 60 Hz conversion at the fixed-rate entry point.
+                const double TraceDt = DeltaTime == 1.f/60.f ? 1.0/60.0 : FMath::Max(double(DeltaTime), .001);
+                WaterSimulation->QueueSurfaceTrace(I.TrackId, I.PreviousUV, I.UV,
+                    I.bExplicitVelocity ? Velocity : (I.UV-I.PreviousUV)/TraceDt);
+            }
+            WaterSimulation->Inject(I.UV, I.Radius, (WaterInteractionAddsLiquid || SimulationMode == EFluidNinjaSimulationMode::FLIPWater) ? I.Density * DeltaTime : 0, Velocity);
         }
+        ApplyWindMotors(DeltaTime);
         PendingInjections.Reset(); ActorInputCollection = false;
         WaterSimulation->Step(DeltaTime);
         return;
     }
+    ResolveScalarOverrides();
+    UpdateViewportHistory();
     PaintInputs(DeltaTime);
     DynamicSimspeedAndWorldOffsetAdjustment();
     CoreFluidsimOPs();
     SetAdditionalFluidsimParams();
     if (EnableRayMarching) UpdateRaymarchLighting();
     ForwardPainterScalars();
+}
+
+void UFluidNinjaCppComponent::ApplyWindMotors(float DeltaTime)
+{
+    LastWindMotorCount = 0;
+    if (SimulationMode == EFluidNinjaSimulationMode::SmokeFire && !SimplePainterMode)
+    {
+        // Reset on the next step, rather than immediately after Draw: material
+        // rendering is deferred and must retain this step's composed input.
+        UTextureRenderTarget2D* Painter = FindRenderTarget(TEXT("RT_Painter"));
+        if (MI_CompositeAndGradient) MI_CompositeAndGradient->SetTextureParameterValue(TEXT("VeloPainter"), Painter);
+        if (MI_Divergence) MI_Divergence->SetTextureParameterValue(TEXT("Texture3"), Painter);
+    }
+    if (!bReceiveWindMotors || !IsValid(TraceMeshComponent) || !TraceMeshComponent->GetStaticMesh() || DeltaTime <= 0.f) { return; }
+    TArray<FAscendWindMotorGPU> Motors;
+    FBox WindBounds = TraceMeshComponent->Bounds.GetBox();
+    FAscendWindCanvasAxes Axes;
+    const bool bViewport = UsesViewportUV();
+    if (bViewport)
+    {
+        FSceneViewProjectionData Projection;
+        if (!GetViewportProjection(Projection)) return;
+        const FMatrix VP = Projection.ComputeViewProjectionMatrix();
+        const FVector4 Anchor = VP.TransformPosition(GetOwner()->GetActorLocation());
+        if (Anchor.W <= UE_SMALL_NUMBER) return;
+        const FMatrix InvVP = VP.Inverse();
+        auto Unproject = [&](double X, double Y)
+        {
+            const FVector4 P = InvVP.TransformFVector4(FVector4(X * Anchor.W,Y * Anchor.W,Anchor.Z,Anchor.W));
+            return FVector(P) / P.W;
+        };
+        Axes.Origin = Unproject(-1,1);
+        Axes.U = Unproject(1,1) - Axes.Origin;
+        Axes.V = Unproject(-1,-1) - Axes.Origin;
+        WindBounds = FBox(ForceInit);
+        for (FVector Corner : {Axes.Origin, Axes.Origin + Axes.U, Axes.Origin + Axes.V, Axes.Origin + Axes.U + Axes.V}) WindBounds += Corner;
+    }
+    GatherAscendWindMotorsForCanvas(GetWorld(), WindBounds, DeltaTime, Motors);
+    LastWindMotorCount = Motors.Num();
+    if (Motors.IsEmpty()) { return; }
+    if (UsesWaterSolver())
+    {
+        if (WaterSimulation) { WaterSimulation->ApplyWindMotors(Motors, TraceMeshComponent, DeltaTime, WindWaterForceScale); }
+        return;
+    }
+    UTextureRenderTarget2D* Painter = FindRenderTarget(TEXT("RT_Painter"));
+    if (!Painter) { return; }
+    if (!WindPainterScratch || WindPainterScratch->SizeX != Painter->SizeX ||
+        WindPainterScratch->SizeY != Painter->SizeY || WindPainterScratch->GetFormat() != Painter->GetFormat())
+    {
+        WindPainterScratch = NewObject<UTextureRenderTarget2D>(this, NAME_None, RF_Transient | RF_DuplicateTransient);
+        WindPainterScratch->bSupportsUAV = true;
+        WindPainterScratch->AddressX = WindPainterScratch->AddressY = TA_Clamp;
+        WindPainterScratch->Filter = TF_Bilinear;
+        WindPainterScratch->InitCustomFormat(Painter->SizeX, Painter->SizeY, Painter->GetFormat(), true);
+        WindPainterScratch->UpdateResourceImmediate(true);
+    }
+    const bool bApplied = ApplyAscendWindMotorsToNinjaPainter(TraceMeshComponent, Painter, WindPainterScratch, Motors,
+        DeltaTime, WindPainterVelocityScale, SimplePainterMode, bViewport ? &Axes : nullptr);
+    if (!SimplePainterMode)
+    {
+        // Wind is a fresh input for this solver step. Never feed it back through
+        // Painter V2 / the shifted painter on subsequent frames.
+        if (bApplied)
+        {
+            if (MI_CompositeAndGradient) MI_CompositeAndGradient->SetTextureParameterValue(TEXT("VeloPainter"), WindPainterScratch);
+            if (MI_Divergence) MI_Divergence->SetTextureParameterValue(TEXT("Texture3"), WindPainterScratch);
+        }
+        return;
+    }
+    // With SimplePainter double buffering, RT_Composite is the public output
+    // while RT_Painter is kept for the next shift. Both need the same motor pass.
+    if (SimplePainterMode && EnablePainterDoubleBuffering)
+    {
+        if (UTextureRenderTarget2D* Composite = FindRenderTarget(TEXT("RT_Composite")))
+        {
+            ApplyAscendWindMotorsToNinjaPainter(TraceMeshComponent, Composite, WindPainterScratch, Motors,
+                DeltaTime, WindPainterVelocityScale);
+        }
+    }
 }
 
 void UFluidNinjaCppComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* TickFunction)
@@ -411,13 +562,14 @@ void UFluidNinjaCppComponent::RunScheduledSimulation(float DeltaTime)
     UpdateCameraFacing();
     if (AFluidNinjaCppActor* Container = Cast<AFluidNinjaCppActor>(GetOwner())) Container->GatherSimulationInputs();
     else GatherOwnerInputs(DeltaTime);
+    OnCollectExternalInputs.Broadcast(DeltaTime);
     StepSimulation(DeltaTime);
     UpdateLOD(DeltaTime);
 }
 
 void UFluidNinjaCppComponent::UpdateLOD(float DeltaTime)
 {
-    if (SimulationMode == EFluidNinjaSimulationMode::SideViewWater) return;
+    if (UsesWaterSolver()) return;
     if (!InitDone || (!LOD1_ReduceSimQuality && !LOD2_ReduceSamplingFPS)) return;
     LODElapsed += DeltaTime;
     if (LODInitialized && LODElapsed < LOD_CheckFrequency) return;
@@ -452,6 +604,9 @@ void UFluidNinjaCppComponent::UpdateLOD(float DeltaTime)
 
 void UFluidNinjaCppComponent::GatherOwnerInputs(float DeltaTime)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_GatherOwnerInputs);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, GatherOwnerInputsMs);
+    FFluidNinjaTraceQueryScope QueryScope(this);
     if (!ContinuousInteractionWithOwnerActor || !TraceMeshComponent)
     {
         OwnerTrackIds.Reset(); OwnerTrackPositions.Reset();
@@ -551,9 +706,19 @@ void UFluidNinjaCppComponent::InjectAtUV(FVector2D UV, FVector2D Velocity, float
 
 void UFluidNinjaCppComponent::InjectWaterUV(FVector2D UV, float RadiusUV, float FillDelta, FVector2D VelocityMetersPerSecond)
 {
-    if (SimulationMode == EFluidNinjaSimulationMode::SideViewWater && WaterSimulation && InitDone)
+    if (UsesWaterSolver() && WaterSimulation && InitDone)
+    {
+        if (FillDelta > 0 && WaterPreset)
+        {
+            const float Width = FMath::Max(.1f, WaterPreset->DomainWidthMeters);
+            const float Height = Width * FMath::Max(1,WaterPreset->GridHeight) / FMath::Max(1,WaterPreset->GridWidth);
+            WaterSimulation->QueueSurfaceTrace(0,UV,UV,FVector2D(VelocityMetersPerSecond.X/Width,VelocityMetersPerSecond.Y/Height));
+        }
         WaterSimulation->Inject(UV, RadiusUV, FillDelta, VelocityMetersPerSecond);
+    }
 }
+
+UTextureRenderTarget2D* UFluidNinjaCppComponent::GetFlipSurfaceTexture() const { return WaterSimulation ? WaterSimulation->GetSurfaceBuffer() : nullptr; }
 
 double UFluidNinjaCppComponent::GetWaterVolume() const { return WaterSimulation ? WaterSimulation->GetVolume() : 0.0; }
 
@@ -577,9 +742,39 @@ void UFluidNinjaCppComponent::InjectLineUV(FVector2D Start, FVector2D End, FVect
 
 void UFluidNinjaCppComponent::InjectTrackedWorldPoint(FVector Point, FVector WorldVelocity, double RadiusUV, float Density, int32 TrackId, bool StaticPrimitive, bool TraceOnlySurface)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_InjectTrackedWorldPoint);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, InjectTrackedWorldPointMs);
+    CSV_CUSTOM_STAT(FluidNinjaOptimization, WorldPointCalls, 1, ECsvCustomStatOp::Accumulate);
     if (!TraceMeshComponent || !TraceMeshComponent->GetStaticMesh()) return;
+    if (UsesViewportUV())
+    {
+        FSceneViewProjectionData Projection;
+        if (!GetViewportProjection(Projection)) return;
+        const FMatrix VP = Projection.ComputeViewProjectionMatrix();
+        const FVector4 Clip = VP.TransformPosition(Point);
+        if (Clip.W <= UE_SMALL_NUMBER || Clip.Z < 0 || Clip.Z > Clip.W) return;
+        const FVector2D UV(.5 + .5*Clip.X/Clip.W, .5 - .5*Clip.Y/Clip.W);
+        if (UV.X < 0 || UV.X > 1 || UV.Y < 0 || UV.Y > 1) return;
+        const FVector4 Derivative = VP.TransformVector(WorldVelocity);
+        const FVector2D Flow((Derivative.X - Clip.X/Clip.W * Derivative.W) / (2*Clip.W),
+            -(Derivative.Y - Clip.Y/Clip.W * Derivative.W) / (2*Clip.W));
+        FFluidNinjaCppInjection I;
+        I.UV = I.PreviousUV = UV;
+        I.ExplicitVelocity = FLinearColor(Flow.X, Flow.Y, 0, 1);
+        I.bExplicitVelocity = true;
+        I.Radius = RadiusUV;
+        I.Density = Density;
+        I.TrackId = TrackId;
+        PendingInjections.Add(I);
+        return;
+    }
     FVector Start = FVector::ZeroVector;
-    if (UseCustomTraceSource)
+    if (bProjectContactsAlongSurfaceNormal)
+    {
+        Start = Point + TraceMeshComponent->GetUpVector() * 1000.;
+        TraceOnlySurface = true;
+    }
+    else if (UseCustomTraceSource)
     {
         Start = GetOwner()->GetActorTransform().TransformPosition(CustomTraceSourcePosition);
         if (CustomTraceSourcePosition.X == 0 || CustomTraceSourcePosition.Y == 0 || CustomTraceSourcePosition.Z == 0) Start += FVector(100);
@@ -588,14 +783,23 @@ void UFluidNinjaCppComponent::InjectTrackedWorldPoint(FVector Point, FVector Wor
     FCollisionQueryParams Query(SCENE_QUERY_STAT(FluidNinjaOverlap), true);
     Query.bReturnFaceIndex = true;
     // The source excludes other Ninja containers, but not this container's trace mesh.
-    for (TActorIterator<AActor> It(GetWorld()); It; ++It)
-        if (*It != GetOwner() && It->FindComponentByClass<UFluidNinjaCppComponent>()) Query.AddIgnoredActor(*It);
+    // Custom subclasses may override LineTraceComponent and consume exclusions.
+    const bool PlainSurfaceTrace = TraceOnlySurface && TraceMeshComponent->GetClass() == UStaticMeshComponent::StaticClass();
+    FFluidNinjaTraceQueryScope::AddIgnoredContainers(this, PlainSurfaceTrace, Query);
     Query.AddIgnoredActors(NinjaLIVETraceExclude);
     FHitResult Hit;
     FVector2D UV = FVector2D::ZeroVector;
-    const bool Valid = TraceOnlySurface
-        ? TraceMeshComponent->LineTraceComponent(Hit, Start, Point + (Point - Start) * 1.5, Query)
-        : GetWorld()->LineTraceSingleByChannel(Hit, Start, Point + (Point - Start) * 1.5, CollisionChannel, Query);
+    const FVector End = bProjectContactsAlongSurfaceNormal
+        ? Point - TraceMeshComponent->GetUpVector() * 1000.
+        : Point + (Point - Start) * 1.5;
+    const bool Valid = [&]()
+    {
+        TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_CollisionQuery);
+        CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, CollisionQueryMs);
+        return TraceOnlySurface
+            ? TraceMeshComponent->LineTraceComponent(Hit, Start, End, Query)
+            : GetWorld()->LineTraceSingleByChannel(Hit, Start, End, CollisionChannel, Query);
+    }();
     if (TraceOnlySurface && (!Valid || !UGameplayStatics::FindCollisionUV(Hit, 0, UV))) return;
     if (Valid) { UGameplayStatics::FindCollisionUV(Hit, 0, UV); HitValid = true; TimeSinceLastCollision = 0; }
     else if (!UsePAINTER_V2_ToTrackObjects) return;
@@ -612,6 +816,10 @@ void UFluidNinjaCppComponent::InjectTrackedWorldPoint(FVector Point, FVector Wor
 
 void UFluidNinjaCppComponent::InjectTrackedLineUV(FVector2D Start, FVector2D End, float Radius, float Density, int32 TrackId)
 {
+    // Seed the whole brush segment in the FLIP grid. The painter still supplies
+    // its velocity impulse, including the user's direction on fast mouse drags.
+    if (SimulationMode == EFluidNinjaSimulationMode::CanvasFLIP && TrackId <= 1)
+        QueueTrailDensity(Start, End, Radius * GlobalBrushScale, Density);
     FFluidNinjaCppInjection I;
     I.UV = End; I.PreviousUV = Start; I.Radius = Radius; I.Density = Density;
     I.TrackId = TrackId;
@@ -620,6 +828,8 @@ void UFluidNinjaCppComponent::InjectTrackedLineUV(FVector2D Start, FVector2D End
 
 void UFluidNinjaCppComponent::PaintInputs(float DeltaTime)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_PaintInputs);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, PaintInputsMs);
     if (UsePAINTER_V2_ToTrackObjects && !SingleTargetMode_LEGACY && NiagaraBasedPainter)
     {
         UpdatePainterV2();

@@ -1,14 +1,24 @@
 #include "AscendPlayerController.h"
+#include "World/Expedition/AscendExpedition.h"
+#include "Kismet/GameplayStatics.h"
+#include "Player/AscendDodgeFacing.h"
+#include "Combat/Magic/AscendDroppedScroll.h"
+#include "AscendGameplayTags.h"
+#include "Combat/AscendPlayer3CComponent.h"
+#include "Combat/Magic/AscendMagicScrollComponent.h"
+#include "Combat/Elements/AscendElementComponent.h"
 
 #include "AbilitySystemInterface.h"
 #include "AbilitySystem/AscendAbilitySystemComponent.h"
 #include "Combat/AscendRangedProjectile.h"
+#include "Combat/AscendRangedComboRules.h"
 #include "Combat/AscendMeleeCombatComponent.h"
 #include "Input/AscendInputComponent.h"
 #include "Player/AscendAbilitySlotComponent.h"
 #include "InputCoreTypes.h"
 #include "Character/Enemy/AscendEnemyCharacter.h"
 #include "TimerManager.h"
+#include "World/SkyCity/AscendSkyCityPortal.h"
 
 AAscendPlayerController::AAscendPlayerController()
 {
@@ -23,11 +33,13 @@ void AAscendPlayerController::SetupInputComponent()
 	Super::SetupInputComponent();
 
 	BindCombatActions();
+	if (InputComponent) { InputComponent->BindKey(EKeys::K, IE_Pressed, this, &ThisClass::ToggleSpellbook).bExecuteWhenPaused = true; }
 }
 
 void AAscendPlayerController::OnPossess(APawn* aPawn)
 {
 	Super::OnPossess(aPawn);
+	if (auto* Magic = aPawn ? aPawn->FindComponentByClass<UAscendMagicScrollComponent>() : nullptr) { Magic->ResumePassiveBonuses(); }
 	if (auto* Avatar = Cast<AAscendCharacterBase>(aPawn))
 	{
 		Avatar->OnRangedAttackFinished.RemoveAll(this);
@@ -43,13 +55,21 @@ void AAscendPlayerController::OnPossess(APawn* aPawn)
 
 void AAscendPlayerController::OnUnPossess()
 {
+    CancelBowInput();
+	ClearMeleeMagnet();
+	if (auto* Magic = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMagicScrollComponent>() : nullptr) { Magic->CloseSpellbook(); Magic->SuspendPassiveBonuses(); }
+	bCrystalInteractionHeld = false;
+	PortalInteractionHeldKeys.Reset();
+	ResetSprintInput();
+	if (auto* Combat=GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr; Combat && Combat->IsFighterSkillActive()) { Combat->CancelAttack(); }
 	if (auto* Avatar = Cast<AAscendCharacterBase>(GetPawn()))
 	{
+		if (Avatar->Elements) { Avatar->Elements->SetAbsorbing(false); }
 		Avatar->OnRangedAttackFinished.RemoveAll(this);
 		Avatar->OnRangedComboReady.RemoveAll(this);
 	}
 	GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
-	bQueuedRangedLight = false;
+	bQueuedRangedAttack = false;
 	LockedTarget.Reset();
 	bTargetSwitchLatched = false;
 	GamepadMoveValue = FVector2D::ZeroVector;
@@ -62,15 +82,18 @@ void AAscendPlayerController::OnUnPossess()
 void AAscendPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	const auto* Hero = Cast<AAscendCharacterBase>(GetPawn());
+	if ((Hero && Hero->IsChargingBowSkill()) || BowRumbleHandle || (bBowGamepad && BowPressedAt >= 0.)) UpdateBowRumble();
 	UpdateMouseFacing();
 }
 
 void AAscendPlayerController::UpdateMouseFacing(bool bContinueCombo)
 {
 	APawn* ControlledPawn = GetPawn();
-	if (const auto* Avatar = Cast<AAscendCharacterBase>(ControlledPawn); Avatar && Avatar->IsRangedAttacking() && !bContinueCombo) { return; }
+	if (const auto* Hero = Cast<AAscendCharacterBase>(ControlledPawn); Hero && (Hero->IsStaggered() || Hero->IsPlayingBowSkill() || IsArcherInDodgeTravel(Hero))) { return; }
+	if (const auto* Avatar = Cast<AAscendCharacterBase>(ControlledPawn); Avatar && Avatar->IsRangedAttacking() && !Avatar->IsDrawingBow() && !bContinueCombo) { return; }
 	if (ControlledPawn)
-		if (const auto* Melee = ControlledPawn->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->IsAttacking()) { return; }
+		if (const auto* Melee = ControlledPawn->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->IsAttacking() && !bContinueCombo) { return; }
 	if (bUsingGamepad || !IsLocalController() || !ControlledPawn || IsPaused())
 	{
 		return;
@@ -93,7 +116,10 @@ void AAscendPlayerController::UpdateMouseFacing(bool bContinueCombo)
 	const FVector Facing = (RayOrigin + Distance * RayDirection - PawnLocation).GetSafeNormal2D();
 	if (!Facing.IsNearlyZero())
 	{
-		ControlledPawn->SetActorRotation(FRotator(0.0f, Facing.Rotation().Yaw, 0.0f));
+		const auto* Hero = Cast<AAscendCharacterBase>(ControlledPawn);
+		const FRotator Desired(0.0f, Facing.Rotation().Yaw, 0.0f);
+		ControlledPawn->SetActorRotation(Hero && Hero->IsDrawingBow()
+			? ArcherTurnStep(*Hero, Desired, GetWorld()->GetDeltaSeconds()) : Desired);
 	}
 }
 
@@ -133,7 +159,9 @@ void AAscendPlayerController::PostProcessInput(const float DeltaTime, const bool
 	if (!bGamePaused && IsLocalController())
 	{
 		ProcessGamepadInput(DeltaTime);
+		ExecuteQueuedRangedAttack();
 	}
+	else { ResetSprintInput(); }
 	// Let the ASC consume buffered input after the Enhanced Input stack has finished.
 	if (UAscendAbilitySystemComponent* ASC = GetASC())
 	{
@@ -144,6 +172,40 @@ void AAscendPlayerController::PostProcessInput(const float DeltaTime, const bool
 
 void AAscendPlayerController::Input_AbilityInputTagPressed(FGameplayTag InputTag)
 {
+	if (InputTag == AscendGameplayTags::InputTag_Ability_Jump)
+	{
+		if (bCrystalInteractionHeld || IsPaused()) { return; }
+		if (IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom) &&
+			(PortalInteractionHeldKeys.Contains(EKeys::Gamepad_FaceButton_Bottom.GetFName()) || AAscendDroppedScroll::FindFocused(this)) &&
+			TryHandleWorldInteractionInput(EKeys::Gamepad_FaceButton_Bottom)) { bUsingGamepad = true; return; }
+		if (TryInteractWithElementCrystal()) { bCrystalInteractionHeld = true; return; }
+		if (IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom))
+		{
+			bUsingGamepad = true;
+			if (auto* Station = Cast<AAscendExpedition>(UGameplayStatics::GetActorOfClass(this,AAscendExpedition::StaticClass())))
+            {
+                if (Station->HandleStationConfirm()) { bCrystalInteractionHeld = true; return; }
+            }
+            if (TryHandleWorldInteractionInput(EKeys::Gamepad_FaceButton_Bottom)) { return; }
+		}
+	}
+	if (const auto* Hero = Cast<AAscendCharacterBase>(GetPawn()); Hero && Hero->IsStaggered()) { return; }
+	// E shares the second skill action with LB. Only the physical keyboard key
+	// is an interaction; LB must keep its skill semantics even beside a platform.
+	if (!bProcessingGamepadAbilityInput && InputTag == AscendGameplayTags::InputTag_Ability_Slot2 && IsInputKeyDown(EKeys::E)
+		&& TryHandleWorldInteractionInput(EKeys::E)) { return; }
+	if (auto* Magic = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMagicScrollComponent>() : nullptr; Magic && Magic->IsEnabled())
+	{
+		if (const int32 Slot = UAscendMagicScrollComponent::GetInputSlot(InputTag); Slot > 0) { Magic->RequestCastSlot(Slot); return; }
+	}
+	if (auto* Combat=GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr)
+	{
+		if (const int32 SkillSlot=Combat->GetMeleeSkillSlotForInputTag(InputTag); SkillSlot>0)
+		{
+			Combat->RequestMeleeSkill(SkillSlot);
+			return;
+		}
+	}
 	if (UAscendAbilitySystemComponent* ASC = GetASC())
 	{
 		ASC->AbilityInputTagPressed(InputTag);
@@ -152,6 +214,21 @@ void AAscendPlayerController::Input_AbilityInputTagPressed(FGameplayTag InputTag
 
 void AAscendPlayerController::Input_AbilityInputTagReleased(FGameplayTag InputTag)
 {
+	if (InputTag == AscendGameplayTags::InputTag_Ability_Jump &&
+		PortalInteractionHeldKeys.Remove(EKeys::Gamepad_FaceButton_Bottom.GetFName()) > 0) { return; }
+	if (InputTag == AscendGameplayTags::InputTag_Ability_Slot2 && !IsInputKeyDown(EKeys::E))
+	{
+		if (PortalInteractionHeldKeys.Remove(EKeys::E.GetFName()) > 0) { return; }
+	}
+	if (InputTag == AscendGameplayTags::InputTag_Ability_Jump && bCrystalInteractionHeld)
+	{
+		bCrystalInteractionHeld = false;
+		return;
+	}
+	if (const auto* Magic = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMagicScrollComponent>() : nullptr;
+		Magic && Magic->IsEnabled() && UAscendMagicScrollComponent::GetInputSlot(InputTag) > 0) { return; }
+	if (const auto* Combat=GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr;
+		Combat && Combat->GetMeleeSkillSlotForInputTag(InputTag)>0) { return; }
 	if (UAscendAbilitySystemComponent* ASC = GetASC())
 	{
 		ASC->AbilityInputTagReleased(InputTag);
@@ -210,98 +287,108 @@ void AAscendPlayerController::ApplyPendingMagnetDash()
 	DashInFrontOfTarget(GetPawn(), Target, PendingMagnetStopDistance, PendingMagnetDashDuration);
 }
 
+void AAscendPlayerController::ClearCombatInputForStagger()
+{
+    CancelBowInput();
+    ClearMeleeMagnet();
+    bQueuedRangedAttack = false;
+    GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
+    PendingMagnetTarget.Reset();
+    ResetSprintInput();
+}
+
 void AAscendPlayerController::FireLightAttack()
 {
-	if (const auto* Avatar = Cast<AAscendCharacterBase>(GetPawn()); Avatar && Avatar->IsRangedAttacking())
-	{
-		if (!Avatar->IsRangedHeavyAttacking())
-		{
-			bQueuedRangedLight = true;
-			QueuedRangedInputTime = GetWorld()->GetTimeSeconds();
-			ExecuteQueuedRangedAttack();
-		}
-		return;
-	}
-	// A fresh input consumes any already scheduled follow-up instead of doubling it.
-	GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
-	bQueuedRangedLight = false;
-	PrepareAttackFacing();
-	if (APawn* Avatar = GetPawn())
-		if (auto* Melee = Avatar->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->Profile && UAscendMeleeProfile::IsMeleeStyle(Melee->Profile->CombatStyle))
-		{
-			// Start the attack first: locking attack movement re-arms montage root motion, and the
-			// dash has to stand that down afterwards to move the character on its own.
-			if (Melee->RequestAttack(false)) { ApplyPendingMagnetDash(); }
-			return;
-		}
-	if (const auto* Combat = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr; Combat && Combat->Profile)
-	{
-		if (auto* RangedCharacter = Cast<AAscendCharacterBase>(GetPawn())) { RangedCharacter->PlayRangedAttackAnimation(); }
-		return;
-	}
-	FireRangedProjectile(LightAttackDamage, LightProjectileSpeed, LightProjectileRadius);
-}
-
-void AAscendPlayerController::HandleRangedAttackFinished(bool bInterrupted)
-{
-	if (bInterrupted)
-	{
-		bQueuedRangedLight = false;
-		GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
-		return;
-	}
-	if (bQueuedRangedLight)
-	{
-		QueuedRangedAttackTimer = GetWorldTimerManager().SetTimerForNextTick(
-			FTimerDelegate::CreateUObject(this, &AAscendPlayerController::ExecuteQueuedRangedAttack));
-	}
-}
-
-void AAscendPlayerController::ExecuteQueuedRangedAttack()
-{
-	if (!bQueuedRangedLight) { return; }
-	auto* Avatar = Cast<AAscendCharacterBase>(GetPawn());
-	const auto* Profile = Avatar && Avatar->MeleeCombat ? Avatar->MeleeCombat->Profile.Get() : nullptr;
-	if (!Avatar || Avatar->IsDead() || !Profile || GetWorld()->GetTimeSeconds() - QueuedRangedInputTime > Profile->RangedInputBufferDuration)
-	{
-		bQueuedRangedLight = false;
-		return;
-	}
-	if (Avatar->IsRangedAttacking())
-	{
-		if (!Avatar->CanAdvanceRangedCombo()) { return; }
-		PrepareAttackFacing(true);
-		if (Avatar->PlayRangedAttackAnimation(false, 0.f, true))
-		{
-			bQueuedRangedLight = false;
-			GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
-		}
-		return;
-	}
-	FireLightAttack();
+    RequestCombatAttack(false);
 }
 
 void AAscendPlayerController::FireHeavyAttack(float ChargeAlpha)
 {
-	if (const auto* Avatar = Cast<AAscendCharacterBase>(GetPawn()); Avatar && Avatar->IsRangedAttacking()) { return; }
-	GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
-	bQueuedRangedLight = false;
-	PrepareAttackFacing();
-	if (APawn* Avatar = GetPawn())
-		if (auto* Melee = Avatar->FindComponentByClass<UAscendMeleeCombatComponent>(); Melee && Melee->Profile && UAscendMeleeProfile::IsMeleeStyle(Melee->Profile->CombatStyle))
-		{
-			if (Melee->RequestAttack(true)) { ApplyPendingMagnetDash(); }
-			return;
-		}
-	const float ClampedChargeAlpha = FMath::Clamp(ChargeAlpha, 0.0f, 1.0f);
-	if (const auto* Combat = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr; Combat && Combat->Profile)
-	{
-		if (auto* RangedCharacter = Cast<AAscendCharacterBase>(GetPawn())) { RangedCharacter->PlayRangedAttackAnimation(true, ClampedChargeAlpha); }
-		return;
-	}
-	const float Damage = HeavyAttackDamage * FMath::Lerp(1.0f, 2.0f, ClampedChargeAlpha);
-	const float Radius = HeavyProjectileRadius * FMath::Lerp(1.0f, 1.5f, ClampedChargeAlpha);
-	FireRangedProjectile(Damage, HeavyProjectileSpeed, Radius);
+    RequestCombatAttack(true, ChargeAlpha);
+}
+
+void AAscendPlayerController::RequestCombatAttack(bool bHeavy, float ChargeAlpha)
+{
+    auto* Avatar = Cast<AAscendCharacterBase>(GetPawn());
+    auto* Combat = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr;
+    const auto* Profile = Combat ? Combat->Profile.Get() : nullptr;
+    const float Charge = FMath::Clamp(ChargeAlpha, 0.f, 1.f);
+    if (Avatar && (Avatar->IsDead() || Avatar->IsStaggered() || Avatar->IsPlayingBowSkill())) { return; }
+    if (bHeavy && Profile && Profile->CombatStyle == EAscendCombatProfileStyle::Archer &&
+        (Avatar->IsRangedHeavyAttacking() || (BowPressedAt < 0. && Charge <= 0.f))) { return; }
+    if (Avatar && Avatar->IsRangedAttacking())
+    {
+        if (Profile && (bHeavy == Avatar->IsRangedHeavyAttacking() || AscendRangedCombo::AllowsKindChange(*Avatar, *Profile, bHeavy, BowPressedAt >= 0. || Charge > 0.f)))
+        {
+            bQueuedRangedAttack = true;
+            bQueuedRangedHeavy = bHeavy;
+            QueuedRangedChargeAlpha = Charge;
+            QueuedRangedExpiresAt = GetWorld()->GetTimeSeconds() + Avatar->GetRangedComboWaitSeconds() + Profile->RangedInputBufferDuration;
+            ExecuteQueuedRangedAttack();
+        }
+        return;
+    }
+    GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
+    bQueuedRangedAttack = false;
+    PrepareAttackFacing();
+    if (Profile && UAscendMeleeProfile::IsMeleeStyle(Profile->CombatStyle))
+    {
+        // Start first, then apply the fresh-swing magnet after movement/root-motion locking.
+        if (Combat->RequestAttack(bHeavy)) { ApplyPendingMagnetDash(); }
+        return;
+    }
+    if (Profile && Avatar) { Avatar->PlayRangedAttackAnimation(bHeavy, Charge); return; }
+    FireRangedProjectile(bHeavy ? HeavyAttackDamage * FMath::Lerp(1.f, 2.f, Charge) : LightAttackDamage,
+        bHeavy ? HeavyProjectileSpeed : LightProjectileSpeed,
+        bHeavy ? HeavyProjectileRadius * FMath::Lerp(1.f, 1.5f, Charge) : LightProjectileRadius);
+}
+
+void AAscendPlayerController::HandleRangedAttackFinished(bool bInterrupted)
+{
+    if (bInterrupted)
+    {
+        BowPressedAt = -1.;
+        bQueuedRangedAttack = false;
+        GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
+        return;
+    }
+    if (bQueuedRangedAttack)
+    {
+        QueuedRangedAttackTimer = GetWorldTimerManager().SetTimerForNextTick(
+            FTimerDelegate::CreateUObject(this, &AAscendPlayerController::ExecuteQueuedRangedAttack));
+    }
+}
+
+void AAscendPlayerController::ExecuteQueuedRangedAttack()
+{
+    if (!bQueuedRangedAttack) { return; }
+    auto* Avatar = Cast<AAscendCharacterBase>(GetPawn());
+    const auto* Profile = Avatar && Avatar->MeleeCombat ? Avatar->MeleeCombat->Profile.Get() : nullptr;
+    if (!Avatar || Avatar->IsDead() || Avatar->IsStaggered() || !Profile) { bQueuedRangedAttack = false; return; }
+    const double Now = GetWorld()->GetTimeSeconds();
+    // Preserve an early press through a slow windup, using the live montage rate.
+    const float Wait = Avatar->GetRangedComboWaitSeconds();
+    if (Wait > 0.f) { QueuedRangedExpiresAt = FMath::Max(QueuedRangedExpiresAt, Now + Wait + Profile->RangedInputBufferDuration); }
+    if (Now > QueuedRangedExpiresAt) { bQueuedRangedAttack = false; return; }
+    if (Avatar->IsRangedAttacking())
+    {
+        if (!Avatar->CanAdvanceRangedCombo()) { return; }
+        PrepareAttackFacing(true);
+        const bool bBeginDraw = bQueuedRangedHeavy && BowPressedAt >= 0.;
+        if (Avatar->PlayRangedAttackAnimation(bQueuedRangedHeavy, QueuedRangedChargeAlpha, true, bBeginDraw))
+        {
+            bQueuedRangedAttack = false;
+            GetWorldTimerManager().ClearTimer(QueuedRangedAttackTimer);
+        }
+        return;
+    }
+    if (bQueuedRangedHeavy && BowPressedAt >= 0.)
+    {
+        bQueuedRangedAttack = false;
+        PrepareAttackFacing();
+        Avatar->PlayRangedAttackAnimation(true, 0.f, false, true);
+    }
+    else { RequestCombatAttack(bQueuedRangedHeavy, QueuedRangedChargeAlpha); }
 }
 
 void AAscendPlayerController::FireRangedProjectile(float InDamage, float InSpeed, float InRadius)
@@ -345,4 +432,63 @@ UAscendAbilitySystemComponent* AAscendPlayerController::GetASC() const
 		return Cast<UAscendAbilitySystemComponent>(IAS->GetAbilitySystemComponent());
 	}
 	return nullptr;
+}
+
+FVector AAscendPlayerController::GetAbilityAimDirection() const
+{
+    const APawn* Avatar = GetPawn();
+    if (!Avatar) { return FVector::ZeroVector; }
+    const auto* Hero = Cast<AAscendCharacterBase>(Avatar);
+    const bool bFreeAim = Hero && Hero->IsDrawingBow();
+    if (bFreeAim && bUsingGamepad)
+    {
+        return GamepadMoveValue.SizeSquared() > .04f ? GamepadDirectionToWorld(GamepadMoveValue).GetSafeNormal2D() : Avatar->GetActorForwardVector().GetSafeNormal2D();
+    }
+    if (const AAscendCharacterBase* Target = GetCameraCombatTarget(); !bFreeAim && IsValid(Target) && !Target->IsDead())
+    {
+        const FVector Direction = (Target->GetActorLocation() - Avatar->GetActorLocation()).GetSafeNormal2D();
+        if (!Direction.IsNearlyZero()) { return Direction; }
+    }
+    if (!bUsingGamepad && IsLocalController())
+    {
+        FVector RayOrigin, RayDirection;
+        if (DeprojectMousePositionToWorld(RayOrigin, RayDirection) && !FMath::IsNearlyZero(RayDirection.Z))
+        {
+            const FVector Location = Avatar->GetActorLocation();
+            const float Distance = (Location.Z - RayOrigin.Z) / RayDirection.Z;
+            if (Distance > 0.f)
+            {
+                const FVector Direction = (RayOrigin + Distance * RayDirection - Location).GetSafeNormal2D();
+                if (!Direction.IsNearlyZero()) { return Direction; }
+            }
+        }
+    }
+    return Avatar->GetActorForwardVector().GetSafeNormal2D();
+}
+
+void AAscendPlayerController::ToggleSpellbook()
+{
+	if (auto* Magic = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMagicScrollComponent>() : nullptr) { Magic->ToggleSpellbook(); }
+}
+
+void AAscendPlayerController::ResetSprintInput()
+{
+ if (auto* Controls = GetPawn() ? GetPawn()->FindComponentByClass<UAscendPlayer3CComponent>() : nullptr) { Controls->ResetSprintInput(); }
+}
+
+void AAscendPlayerController::FlushPressedKeys()
+{
+    CancelBowInput();
+	bCrystalInteractionHeld = false;
+	PortalInteractionHeldKeys.Reset();
+ ResetSprintInput();
+ GamepadMoveValue = GamepadSwitchValue = FVector2D::ZeroVector;
+ Super::FlushPressedKeys();
+}
+
+AAscendCharacterBase* AAscendPlayerController::GetCameraCombatTarget() const
+{
+ const auto* Combat = GetPawn() ? GetPawn()->FindComponentByClass<UAscendMeleeCombatComponent>() : nullptr;
+ if (Combat && Combat->GetFighterRushTarget()) { return Combat->GetFighterRushTarget(); }
+ return bUsingGamepad ? LockedTarget.Get() : nullptr;
 }

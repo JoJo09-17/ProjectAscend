@@ -7,7 +7,7 @@ expected = [
     ('IA_LightAttack', 'LeftMouseButton'), ('IA_HeavyAttack', 'RightMouseButton'),
     ('IA_GamepadMove', 'Gamepad_Left2D'), ('IA_GamepadSwitchTarget', 'Gamepad_Right2D'),
     ('IA_GamepadLightAttack', 'Gamepad_FaceButton_Left'),
-    ('IA_GamepadLightAttack', 'Gamepad_LeftShoulder'),
+    ('IA_GamepadSkill2', 'Gamepad_LeftShoulder'),
     ('IA_GamepadHeavyAttack', 'Gamepad_FaceButton_Top'),
     ('IA_GamepadDodge', 'Gamepad_FaceButton_Right'),
     ('IA_GamepadSkill1', 'Gamepad_RightShoulder'),
@@ -26,8 +26,8 @@ for name, key in expected:
     if name in ('IA_GamepadMove', 'IA_GamepadSwitchTarget'):
         assert action.get_editor_property('value_type') == unreal.InputActionValueType.AXIS2D
         assert len(action.get_editor_property('modifiers')) == 1
-    if name == 'IA_GamepadLightAttack':
-        # X and LB are plain face/shoulder buttons.
+    if name in ('IA_GamepadLightAttack', 'IA_GamepadSkill1', 'IA_GamepadSkill2'):
+        # X, RB and LB are plain face/shoulder buttons.
         assert action.get_editor_property('value_type') == unreal.InputActionValueType.BOOLEAN, name
         assert not action.get_editor_property('triggers'), name
     if name == 'IA_GamepadHeavyAttack':
@@ -57,9 +57,9 @@ for m in mappings:
     assert key not in seen or seen[key] == name, 'duplicate gamepad key ' + key
     seen[key] = name
 assert seen['Gamepad_FaceButton_Left'] == 'IA_GamepadLightAttack', seen
-assert seen['Gamepad_LeftShoulder'] == 'IA_GamepadLightAttack', seen
+assert seen['Gamepad_LeftShoulder'] == 'IA_GamepadSkill2', seen
 assert seen['Gamepad_FaceButton_Top'] == 'IA_GamepadHeavyAttack', seen
 assert seen['Gamepad_RightShoulder'] == 'IA_GamepadSkill1', seen
 assert seen['Gamepad_LeftTriggerAxis'] == 'IA_GamepadAbsorbEnergy', seen
 assert seen['Gamepad_RightTriggerAxis'] == 'IA_GamepadSkill3', seen
-unreal.log('COMBAT_INPUT_VERIFIED: attack buttons X/Y, LT absorbs energy, gamepad keys exclusive')
+unreal.log('COMBAT_INPUT_VERIFIED: attack buttons X/Y, skills RB/LB/RT, LT absorbs energy, gamepad keys exclusive')

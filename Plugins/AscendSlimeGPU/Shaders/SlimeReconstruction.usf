@@ -1,0 +1,482 @@
+#include "/Engine/Public/Platform.ush"
+
+struct FReconParticle { float4 PositionBallistic; float4 VelocityHitResponse; uint4 Metadata; };
+struct FReconGroup { float4 CenterCount; float4 VelocityCoreCount; float4 BoundsMin; float4 BoundsMax; };
+struct FReconFragment { FReconGroup Body; uint4 Metadata; };
+
+uint DispatchThreadsX; // Flatten the bounded two-dimensional C++ dispatch.
+uint ParticleCount;
+uint ParticleHashCapacity;
+uint HashCapacity;
+uint MaxBlocks;
+uint MaxCells;
+uint MaxSummaryFragments;
+uint MinFragmentCells;
+uint UseAnisotropic;
+float Threshold;
+float3 CorePosition;
+
+RWStructuredBuffer<FReconParticle> Particles;
+RWStructuredBuffer<uint> ParticleHeads;
+RWStructuredBuffer<uint> ParticleNext;
+RWStructuredBuffer<float4> MeanPositions;
+RWStructuredBuffer<float4> Anisotropy; // Three rows per particle.
+RWStructuredBuffer<int4> CandidateKeys;
+RWStructuredBuffer<uint> HashSlots;
+RWStructuredBuffer<uint> HashToBlock;
+RWStructuredBuffer<int4> Blocks;
+RWStructuredBuffer<uint> Counters;
+RWStructuredBuffer<float> RawDensity;
+RWStructuredBuffer<float> Density;
+globallycoherent RWStructuredBuffer<uint> Parents;
+RWStructuredBuffer<uint> CellRoots;
+RWStructuredBuffer<uint> RootList;
+RWStructuredBuffer<int4> RootMin;
+RWStructuredBuffer<int4> RootMax;
+RWStructuredBuffer<uint> RootMinParticle;
+RWStructuredBuffer<uint> ParticleRoots;
+RWStructuredBuffer<uint> GroupHeads;
+RWStructuredBuffer<uint> GroupNext;
+RWStructuredBuffer<FReconGroup> GroupSummaries;
+RWStructuredBuffer<uint4> GroupMetadata;
+RWStructuredBuffer<uint> ControlledGroup;
+RWStructuredBuffer<uint> HitFlashSelection;
+StructuredBuffer<uint> PreviousControlledGroup;
+RWStructuredBuffer<FReconFragment> CompactFragments;
+
+#include "/Plugin/AscendSlimeGPU/SlimeReconstructionCommon.ush"
+
+float Poly6(float R2)
+{
+	float V = max(1.0f - R2, 0.0f);
+	return V * V * V * 1.56668147106f;
+}
+
+bool GridFailed() { return (Counters[1] & 5u) != 0u; }
+uint ActiveCells() { return min(Counters[0], MaxBlocks) * 64u; }
+
+int CellIndex(int3 Coord)
+{
+	int Block = SlimeLookupSurfaceBlock(Coord >> 2);
+	return Block >= 0 && uint(Block) < MaxBlocks ? Block * 64 + int(SlimeCellLocalIndex(Coord)) : -1;
+}
+
+float SampleRaw(int3 Coord)
+{
+	int Index = CellIndex(Coord);
+	return Index >= 0 ? RawDensity[Index] : 0.0f;
+}
+
+[numthreads(64, 1, 1)]
+void HashParticlesCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount) return;
+	if (Particles[I].PositionBallistic.w > 0.0f) InterlockedAdd(Counters[6], 1u);
+	int3 Coord = int3(floor(Particles[I].PositionBallistic.xyz));
+	uint Slot = SlimeReconstructionHash(Coord) & (ParticleHashCapacity - 1u);
+	uint Previous;
+	InterlockedExchange(ParticleHeads[Slot], I, Previous);
+	ParticleNext[I] = Previous;
+}
+
+[numthreads(64, 1, 1)]
+void MeanPositionsCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount) return;
+	float3 P = Particles[I].PositionBallistic.xyz;
+	int3 Base = int3(floor(P));
+	float3 Sum = 0;
+	float Weight = 0;
+	[unroll] for (int Z = -1; Z <= 1; ++Z)
+	[unroll] for (int Y = -1; Y <= 1; ++Y)
+	[unroll] for (int X = -1; X <= 1; ++X)
+	{
+		int3 Coord = Base + int3(X, Y, Z);
+		uint J = ParticleHeads[SlimeReconstructionHash(Coord) & (ParticleHashCapacity - 1u)];
+		[loop] while (J != 0xffffffffu)
+		{
+			float3 N = Particles[J].PositionBallistic.xyz;
+			if (all(int3(floor(N)) == Coord))
+			{
+				float W = Poly6(dot(P - N, P - N));
+				Weight += W; Sum += W * N;
+			}
+			J = ParticleNext[J];
+		}
+	}
+	MeanPositions[I] = float4(Weight > 1e-5f ? Sum / Weight : P, 0);
+}
+
+[numthreads(64, 1, 1)]
+void CovarianceCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount) return;
+	float3 Mean = MeanPositions[I].xyz;
+	int3 Base = int3(floor(Particles[I].PositionBallistic.xyz));
+	float3x3 Cov = (float3x3)0;
+	float Weight = 0;
+	[unroll] for (int Z = -1; Z <= 1; ++Z)
+	[unroll] for (int Y = -1; Y <= 1; ++Y)
+	[unroll] for (int X = -1; X <= 1; ++X)
+	{
+		int3 Coord = Base + int3(X, Y, Z);
+		uint J = ParticleHeads[SlimeReconstructionHash(Coord) & (ParticleHashCapacity - 1u)];
+		[loop] while (J != 0xffffffffu)
+		{
+			float3 P = Particles[J].PositionBallistic.xyz;
+			if (all(int3(floor(P)) == Coord))
+			{
+				float3 D = P - Mean;
+				float W = Poly6(dot(D, D));
+				Cov += float3x3(D * D.x, D * D.y, D * D.z) * W;
+				Weight += W;
+			}
+			J = ParticleNext[J];
+		}
+	}
+	const float3x3 Identity = float3x3(1,0,0, 0,1,0, 0,0,1);
+	Cov = Weight > 1e-5f ? Cov / Weight : Identity;
+	Cov /= max((Cov[0][0] + Cov[1][1] + Cov[2][2]) / 3.0f, 1e-8f);
+	float3x3 D = Cov;
+	float3x3 V = Identity;
+	[loop] for (uint Sweep = 0; Sweep < 10u; ++Sweep)
+	{
+		uint P = 0, Q = 1;
+		float MaxOff = abs(D[0][1]);
+		if (abs(D[0][2]) >= MaxOff) { P = 0; Q = 2; MaxOff = abs(D[0][2]); }
+		if (abs(D[1][2]) >= MaxOff) { P = 1; Q = 2; MaxOff = abs(D[1][2]); }
+		if (MaxOff < 1e-6f) break;
+		float Tau = (D[Q][Q] - D[P][P]) / (2.0f * D[P][Q]);
+		float T = sign(Tau) / (abs(Tau) + sqrt(1.0f + Tau * Tau));
+		float C = rsqrt(1.0f + T * T), S = T * C;
+		float3x3 Rotation = Identity;
+		// CPU FFloat3x3::Set takes (column, row); HLSL indexing takes [row][column].
+		Rotation[P][P] = C; Rotation[Q][Q] = C; Rotation[P][Q] = S; Rotation[Q][P] = -S;
+		D = mul(transpose(Rotation), mul(D, Rotation));
+		V = mul(V, Rotation);
+	}
+	float3 L = rcp(max(float3(D[0][0], D[1][1], D[2][2]), .1f));
+	Cov = mul(V, mul(float3x3(L.x,0,0, 0,L.y,0, 0,0,L.z), transpose(V)));
+	Cov /= max((Cov[0][0] + Cov[1][1] + Cov[2][2]) / 3.0f, 1e-8f);
+	Anisotropy[I * 3u] = float4(Cov[0], 0);
+	Anisotropy[I * 3u + 1u] = float4(Cov[1], 0);
+	Anisotropy[I * 3u + 2u] = float4(Cov[2], 0);
+}
+
+[numthreads(64, 1, 1)]
+void CandidateBlocksCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount * 8u) return;
+	int3 Coord = int3(floor(MeanPositions[I >> 3u].xyz * 2.0f));
+	uint Local = I & 7u;
+	CandidateKeys[I] = int4(((Coord - 2) >> 2) + int3(Local & 1u, (Local >> 1u) & 1u, (Local >> 2u) & 1u), 0);
+}
+
+[numthreads(64, 1, 1)]
+void AllocateBlocksCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount * 8u) return;
+	int3 Key = CandidateKeys[I].xyz;
+	uint Slot = SlimeReconstructionHash(Key) & (HashCapacity - 1u);
+	[loop] for (uint Probe = 0; Probe < HashCapacity; ++Probe)
+	{
+		uint Previous;
+		InterlockedCompareExchange(HashSlots[Slot], 0xffffffffu, I, Previous);
+		if (Previous == 0xffffffffu)
+		{
+			uint Index;
+			InterlockedAdd(Counters[0], 1u, Index);
+			if (Index < MaxBlocks) { Blocks[Index] = int4(Key, 0); HashToBlock[Slot] = Index; }
+			else { HashToBlock[Slot] = 0xffffffffu; InterlockedOr(Counters[1], 1u); }
+			return;
+		}
+		if (all(CandidateKeys[Previous].xyz == Key)) return;
+		Slot = (Slot + 1u) & (HashCapacity - 1u);
+	}
+	InterlockedOr(Counters[1], 1u);
+}
+
+[numthreads(64, 1, 1)]
+void SplatDensityCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ActiveCells() || GridFailed()) return;
+	int3 Coord = Blocks[I >> 6u].xyz * 4 + SlimeCellLocalCoord(I & 63u);
+	float3 Center = (float3(Coord) + .5f) * .5f;
+	int3 Base = Coord >> 1;
+	float Sum = 0;
+	[unroll] for (int Z = -1; Z <= 1; ++Z)
+	[unroll] for (int Y = -1; Y <= 1; ++Y)
+	[unroll] for (int X = -1; X <= 1; ++X)
+	{
+		int3 Neighbor = Base + int3(X, Y, Z);
+		uint J = ParticleHeads[SlimeReconstructionHash(Neighbor) & (ParticleHashCapacity - 1u)];
+		[loop] while (J != 0xffffffffu)
+		{
+			if (all(int3(floor(Particles[J].PositionBallistic.xyz)) == Neighbor))
+			{
+				float3 D = Center - MeanPositions[J].xyz;
+				if (UseAnisotropic != 0u) D = float3(dot(Anisotropy[J*3u].xyz, D), dot(Anisotropy[J*3u+1u].xyz, D), dot(Anisotropy[J*3u+2u].xyz, D));
+				Sum += Poly6(dot(D, D));
+			}
+			J = ParticleNext[J];
+		}
+	}
+	RawDensity[I] = Sum;
+}
+
+[numthreads(64, 1, 1)]
+void BlurDensityCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ActiveCells() || GridFailed()) return;
+	int3 Coord = Blocks[I >> 6u].xyz * 4 + SlimeCellLocalCoord(I & 63u);
+	float Sum = 0, Weight = 0;
+	[unroll] for (int Z = -1; Z <= 1; ++Z)
+	[unroll] for (int Y = -1; Y <= 1; ++Y)
+	[unroll] for (int X = -1; X <= 1; ++X)
+	{
+		Sum += SampleRaw(Coord + int3(X, Y, Z));
+		// Preserve the imported CPU normalization, including its unweighted numerator.
+		Weight += 1.0f - .5f * sqrt(float(X*X + Y*Y + Z*Z));
+	}
+	Density[I] = Sum / Weight;
+	Parents[I] = Density[I] >= max(Threshold, 1e-8f) ? I : 0xffffffffu;
+}
+
+uint RootOf(uint I)
+{
+	[loop] for (uint Step = 0; Step < 128u; ++Step)
+	{
+		// Atomic loads see concurrent unions without relying on a stale UAV cache.
+		uint Parent;
+		InterlockedCompareExchange(Parents[I], 0xffffffffu, 0xffffffffu, Parent);
+		if (Parent == I || Parent == 0xffffffffu) return Parent;
+		uint Grandparent;
+		InterlockedCompareExchange(Parents[Parent], 0xffffffffu, 0xffffffffu, Grandparent);
+		if (Grandparent == 0xffffffffu) return Grandparent;
+		uint Ignored;
+		InterlockedMin(Parents[I], Grandparent, Ignored);
+		I = Grandparent;
+	}
+	InterlockedOr(Counters[1], 4u);
+	return 0xffffffffu;
+}
+
+void UnionCells(uint A, uint B)
+{
+	[loop] for (uint Step = 0; Step < 64u; ++Step)
+	{
+		A = RootOf(A); B = RootOf(B);
+		if (A == B || A == 0xffffffffu || B == 0xffffffffu) return;
+		uint Hi = max(A, B), Lo = min(A, B), Previous;
+		InterlockedCompareExchange(Parents[Hi], Hi, Lo, Previous);
+		if (Previous == Hi) return;
+	}
+	InterlockedOr(Counters[1], 4u);
+}
+
+[numthreads(64, 1, 1)]
+void ConnectCellsCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ActiveCells() || GridFailed() || Parents[I] == 0xffffffffu) return;
+	int3 Coord = Blocks[I >> 6u].xyz * 4 + SlimeCellLocalCoord(I & 63u);
+	[unroll] for (uint Axis = 0; Axis < 3u; ++Axis)
+	{
+		int3 Next = Coord; Next[Axis] += 1;
+		int J = CellIndex(Next);
+		if (J >= 0 && Parents[J] != 0xffffffffu) UnionCells(I, uint(J));
+	}
+}
+
+[numthreads(64, 1, 1)]
+void InitializeRootsCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ActiveCells() || GridFailed()) return;
+	uint Root = Parents[I] == 0xffffffffu ? 0xffffffffu : RootOf(I);
+	CellRoots[I] = Root;
+	if (Root != I) return;
+	uint Index;
+	InterlockedAdd(Counters[2], 1u, Index);
+	RootList[Index] = I;
+	RootMin[I] = int4(2147483647, 2147483647, 2147483647, 0);
+	RootMax[I] = int4(-2147483647, -2147483647, -2147483647, 0);
+	RootMinParticle[I] = 0xffffffffu;
+}
+
+[numthreads(64, 1, 1)]
+void RootBoundsCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ActiveCells() || GridFailed()) return;
+	uint Root = CellRoots[I];
+	if (Root == 0xffffffffu) return;
+	int3 Coord = Blocks[I >> 6u].xyz * 4 + SlimeCellLocalCoord(I & 63u);
+	InterlockedMin(RootMin[Root].x, Coord.x); InterlockedMin(RootMin[Root].y, Coord.y); InterlockedMin(RootMin[Root].z, Coord.z);
+	InterlockedMax(RootMax[Root].x, Coord.x); InterlockedMax(RootMax[Root].y, Coord.y); InterlockedMax(RootMax[Root].z, Coord.z);
+	InterlockedAdd(RootMin[Root].w, 1);
+}
+
+[numthreads(64, 1, 1)]
+void ParticleRootsCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount || GridFailed()) return;
+	float3 P = Particles[I].PositionBallistic.xyz;
+	int Index = CellIndex(int3(floor(P * 2.0f)));
+	uint Root = Index >= 0 ? CellRoots[Index] : 0xffffffffu;
+	if (Root == 0xffffffffu)
+	{
+		float Best = 4.0f; // CPU nearest-visible bounds association is limited to 2H.
+		[loop] for (uint Group = 0; Group < Counters[2]; ++Group)
+		{
+			uint Candidate = RootList[Group];
+			float3 Closest = clamp(P, float3(RootMin[Candidate].xyz) * .5f, float3(RootMax[Candidate].xyz) * .5f);
+			float Distance = dot(P - Closest, P - Closest);
+			if (Distance < Best) { Best = Distance; Root = Candidate; }
+		}
+	}
+	ParticleRoots[I] = Root;
+	if (Root != 0xffffffffu) InterlockedMin(RootMinParticle[Root], I);
+}
+
+[numthreads(64, 1, 1)]
+void AssignGroupsCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount || GridFailed() || (Counters[1] & 4u)) return;
+	uint Root = ParticleRoots[I];
+	uint Group = Root != 0xffffffffu ? RootMinParticle[Root] : 0xffffffffu;
+	FReconParticle P = Particles[I];
+	P.Metadata.x = Group;
+	Particles[I] = P;
+	if (Group != 0xffffffffu)
+	{
+		uint Previous;
+		InterlockedExchange(GroupHeads[Group], I, Previous);
+		GroupNext[I] = Previous;
+	}
+}
+
+[numthreads(64, 1, 1)]
+void GroupSummaryCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint Group = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (Group >= ParticleCount) return;
+	FReconGroup Summary = (FReconGroup)0;
+	GroupMetadata[Group] = uint4(Group, 0, 0, 0);
+	uint Head = GroupHeads[Group];
+	if (!GridFailed() && !(Counters[1] & 4u) && Head != 0xffffffffu)
+	{
+		float3 Position = 0, Velocity = 0;
+		uint Count = 0, CoreCount = 0, BallisticCount = 0;
+		float CoreExtent = 2.0f;
+		uint I = Head;
+		[loop] while (I != 0xffffffffu)
+		{
+			FReconParticle P = Particles[I];
+			Position += P.PositionBallistic.xyz; Velocity += P.VelocityHitResponse.xyz;
+			++Count; CoreCount += (P.Metadata.y & 1u) && P.PositionBallistic.w <= 0 ? 1u : 0u;
+			if ((P.Metadata.y & 1u) != 0u && P.PositionBallistic.w <= 0)
+			{
+				CoreExtent = max(CoreExtent, length(P.PositionBallistic.xyz - CorePosition));
+			}
+			BallisticCount += P.PositionBallistic.w > 0 ? 1u : 0u;
+			I = GroupNext[I];
+		}
+		uint Root = ParticleRoots[Head];
+		Summary.CenterCount = float4(Position / Count, float(Count));
+		Summary.VelocityCoreCount = float4(Velocity / Count, float(CoreCount));
+		// Conservative MC bounds include the cells adjoining threshold samples.
+		Summary.BoundsMin = float4((float3(RootMin[Root].xyz) - 1.0f) * .5f, CoreExtent);
+		Summary.BoundsMax = float4((float3(RootMax[Root].xyz) + 1.0f) * .5f, float(BallisticCount));
+		GroupMetadata[Group] = uint4(Group, Count, CoreCount, uint(RootMin[Root].w));
+	}
+	GroupSummaries[Group] = Summary;
+}
+
+[numthreads(1, 1, 1)]
+void SelectControlledCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	HitFlashSelection[0] = 0xffffffffu;
+	HitFlashSelection[1] = 0u;
+	if (GridFailed())
+	{
+		ControlledGroup[0] = PreviousControlledGroup[0];
+		Counters[4] = PreviousControlledGroup[0];
+		Counters[5] = ParticleCount;
+		return;
+	}
+	uint Best = 0xffffffffu, MostCore = 0;
+	uint FlashAnchor = 0xffffffffu;
+	float BestDistance = 3.402823e+38f;
+	bool BestSizeable = false;
+	[loop] for (uint Group = 0; Group < ParticleCount; ++Group)
+	{
+		if ((Particles[Group].Metadata.y & 2u) != 0u && Particles[Group].Metadata.w != 0u) FlashAnchor = Group;
+		uint4 Meta = GroupMetadata[Group];
+		if (Meta.y == 0) continue;
+		bool Sizeable = Meta.w >= MinFragmentCells;
+		// CPU selection uses the visible cell-box center in the horizontal XZ plane.
+		FReconGroup Summary = GroupSummaries[Group];
+		float3 VisibleCenter = (Summary.BoundsMin.xyz + Summary.BoundsMax.xyz) * .5f + .25f;
+		float2 Delta = VisibleCenter.xz - CorePosition.xz;
+		float Distance = dot(Delta, Delta);
+		if (Meta.z > MostCore || (Meta.z == MostCore && ((Sizeable && !BestSizeable) || (Sizeable == BestSizeable && Distance < BestDistance))))
+		{
+			Best = Group; MostCore = Meta.z; BestDistance = Distance; BestSizeable = Sizeable;
+		}
+	}
+	ControlledGroup[0] = Best;
+	if (FlashAnchor < ParticleCount)
+	{
+		HitFlashSelection[0] = (Particles[FlashAnchor].Metadata.y & 4u) != 0u ? Best : Particles[FlashAnchor].Metadata.x;
+		HitFlashSelection[1] = Particles[FlashAnchor].Metadata.w;
+	}
+	Counters[4] = Best;
+	Counters[5] = ParticleCount;
+}
+
+[numthreads(64, 1, 1)]
+void FinalizeOwnershipCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint I = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (I >= ParticleCount || GridFailed() || (Counters[1] & 4u)) return;
+	FReconParticle P = Particles[I];
+	if (P.Metadata.x != ControlledGroup[0] || P.PositionBallistic.w > 0) { P.Metadata.y &= ~1u; }
+	Particles[I] = P;
+}
+
+[numthreads(64, 1, 1)]
+void CompactSummaryCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	uint Group = DispatchId.x + DispatchId.y * DispatchThreadsX;
+	if (Group >= ParticleCount || GridFailed() || (Counters[1] & 4u)) return;
+	uint4 Meta = GroupMetadata[Group];
+	if (Meta.y == 0u) return;
+	uint Index;
+	InterlockedAdd(Counters[3], 1u, Index);
+	if (Index >= MaxSummaryFragments) { InterlockedOr(Counters[1], 2u); return; }
+	FReconFragment Fragment;
+	Fragment.Body = GroupSummaries[Group];
+	if (Group != ControlledGroup[0]) { Meta.z = 0u; Fragment.Body.VelocityCoreCount.w = 0; }
+	Fragment.Metadata = Meta;
+	CompactFragments[Index + 1u] = Fragment;
+}
+
+[numthreads(1, 1, 1)]
+void SummaryHeaderCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+	FReconFragment Header = (FReconFragment)0;
+	Header.Metadata = uint4(Counters[0], Counters[1], Counters[3], Counters[4]);
+	Header.Body.CenterCount.w = float(Counters[2]);
+	Header.Body.BoundsMax.w = float(Counters[6]);
+	CompactFragments[0] = Header;
+}

@@ -3,6 +3,7 @@
 #include "Animation/AnimMontage.h"
 #include "Combat/AscendRangedNotify.h"
 #include "Combat/AscendImpactFXNotify.h"
+#include "Combat/AscendBlinkBehindTargetNotify.h"
 #include "NiagaraSystem.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
@@ -16,6 +17,9 @@
 #include "Combat/AscendMeleeWindow.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_Slot.h"
+#include "AnimGraphNode_RigidBody.h"
+#include "AnimationGraphSchema.h"
+#include "AnimGraphNode_LocalRefPose.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "EdGraph/EdGraph.h"
@@ -32,6 +36,15 @@
 #include "Combat/AscendArcherAnimInstance.h"
 #include "UObject/UnrealType.h"
 #include "Misc/ScopeExit.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
+#include "PhysicsEngine/PhysicsConstraintTemplate.h"
+#include "PhysicsEngine/SphylElem.h"
+#include "PhysicsAssetUtils.h"
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "UObject/Package.h"
+#include "UObject/SavePackage.h"
+#include "Misc/PackageName.h"
 #endif
 
 bool UAscendMeleeEditorLibrary::BuildSaberBlendSpace(UBlendSpace* Blend, UAnimSequence* Idle,
@@ -89,6 +102,65 @@ bool UAscendMeleeEditorLibrary::ScaleAttackRootTranslation(UAnimSequence* Sequen
 	Controller.CloseBracket(false); Sequence->PostEditChange(); Sequence->MarkPackageDirty(); return bSuccess;
 #else
 	return false;
+#endif
+}
+
+bool UAscendMeleeEditorLibrary::ExtendAirborneCastHold(UAnimMontage* Montage, float HoldStart, float HoldEnd, float ExtraTime)
+{
+#if WITH_EDITOR
+    if (!Montage || Montage->SlotAnimTracks.Num() != 1 || Montage->CompositeSections.Num() != 1 ||
+        Montage->Notifies.Num() != 1 || Montage->Notifies[0].GetTime() <= HoldEnd ||
+        !(HoldStart > 0.f && HoldEnd > HoldStart && ExtraTime > 0.f)) return false;
+    auto& Segments = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments;
+    if (Segments.Num() != 1) return false;
+    const FAnimSegment Original = Segments[0];
+    if (Original.AnimStartTime != 0.f || Original.AnimPlayRate != 1.f || Original.LoopingCount != 1 ||
+        HoldEnd >= Original.AnimEndTime) return false;
+    const float ReleaseTime = Montage->Notifies[0].GetTime() + ExtraTime;
+    Montage->Modify();
+    Segments[0].AnimEndTime = HoldStart;
+    FAnimSegment Hold = Original;
+    Hold.StartPos = Hold.AnimStartTime = HoldStart;
+    Hold.AnimEndTime = HoldEnd;
+    Hold.AnimPlayRate = (HoldEnd - HoldStart) / (HoldEnd - HoldStart + ExtraTime);
+    Segments.Add(Hold);
+    FAnimSegment Recovery = Original;
+    Recovery.StartPos = HoldEnd + ExtraTime;
+    Recovery.AnimStartTime = HoldEnd;
+    Segments.Add(Recovery);
+    Montage->SetCompositeLength(Recovery.StartPos + Recovery.GetLength());
+    Montage->Notifies[0].Link(Montage, ReleaseTime);
+    Montage->PostEditChange();
+    Montage->MarkPackageDirty();
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool UAscendMeleeEditorLibrary::ConfigureBowDrawLoop(UAnimMontage* Montage, UAnimSequence* Loop)
+{
+#if WITH_EDITOR
+    if (!Montage || !Loop || Montage->GetSkeleton() != Loop->GetSkeleton() || Montage->SlotAnimTracks.Num()!=1 ||
+        Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.Num()!=1 || Montage->CompositeSections.Num()!=1) { return false; }
+    Montage->Modify();
+    auto& Segments = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments;
+    const float Start = Montage->GetPlayLength();
+    FAnimSegment Hold;
+    Hold.SetAnimReference(Loop);
+    Hold.StartPos = Start;
+    Hold.AnimEndTime = Loop->GetPlayLength();
+    Segments.Add(Hold);
+    Montage->SetCompositeLength(Start + Hold.GetLength());
+    const int32 Section = Montage->AddAnimCompositeSection(TEXT("Hold"), Start);
+    if (Section == INDEX_NONE) { return false; }
+    Montage->CompositeSections[0].NextSectionName = TEXT("Hold");
+    Montage->CompositeSections[Section].NextSectionName = TEXT("Hold");
+    Montage->PostEditChange();
+    Montage->MarkPackageDirty();
+    return true;
+#else
+    return false;
 #endif
 }
 
@@ -535,10 +607,21 @@ bool UAscendMeleeEditorLibrary::EnsureMontageSlot(UAnimBlueprint* Blueprint,FNam
   }
   if (!Root) { continue; }
   UEdGraphPin* Input = nullptr;
-  for (UEdGraphPin* Pin : Root->Pins) { if (Pin->Direction==EGPD_Input && Pin->LinkedTo.Num()) { Input=Pin; break; } }
+  for (UEdGraphPin* Pin : Root->Pins) { if (Pin->Direction==EGPD_Input) { Input=Pin; break; } }
   if (!Input) { return false; }
-  UEdGraphPin* Previous = Input->LinkedTo[0];
+  UEdGraphPin* Previous = Input->LinkedTo.IsEmpty() ? nullptr : Input->LinkedTo[0];
   Blueprint->Modify(); Graph->Modify(); Root->Modify();
+  // A newly created animation blueprint has an unconnected output. Give a
+  // stationary prop its reference pose as the slot's source pose.
+  if (!Previous)
+  {
+   FGraphNodeCreator<UAnimGraphNode_LocalRefPose> RefCreator(*Graph);
+   UAnimGraphNode_LocalRefPose* RefPose=RefCreator.CreateNode();
+   RefPose->NodePosX=Root->NodePosX-440; RefPose->NodePosY=Root->NodePosY;
+   RefCreator.Finalize();
+   for (UEdGraphPin* Pin : RefPose->Pins) { if (Pin->Direction==EGPD_Output) { Previous=Pin; break; } }
+   if (!Previous) { return false; }
+  }
   FGraphNodeCreator<UAnimGraphNode_Slot> Creator(*Graph);
   UAnimGraphNode_Slot* Slot=Creator.CreateNode();
   Slot->Node.SlotName=SlotName; Slot->NodePosX=Root->NodePosX-220; Slot->NodePosY=Root->NodePosY;
@@ -559,6 +642,236 @@ bool UAscendMeleeEditorLibrary::EnsureMontageSlot(UAnimBlueprint* Blueprint,FNam
  return false;
 #else
  return false;
+#endif
+}
+
+bool UAscendMeleeEditorLibrary::ConfigureChaosTailSimulation(UAnimBlueprint* Blueprint, USkeletalMesh* Mesh,
+	UPhysicsAsset* SourcePhysicsAsset, FName TailRoot, int32 TailBoneCount)
+{
+#if WITH_EDITOR
+	if (!Blueprint || !Mesh || !SourcePhysicsAsset || !Blueprint->TargetSkeleton || TailBoneCount < 2 || TailBoneCount > 12 ||
+		Mesh->GetSkeleton() != Blueprint->TargetSkeleton || SourcePhysicsAsset->GetPreviewMesh() != Mesh) { return false; }
+
+	const FString Folder = FPackageName::GetLongPackagePath(Mesh->GetOutermost()->GetName());
+	const FString AssetName = Mesh->GetName() == TEXT("SK_MuscularHornedGirl_Fighter")
+		? FString(TEXT("PA_MuscularHornedGirl_Tail_Chaos"))
+		: TEXT("PA_") + Mesh->GetName().RightChop(3) + TEXT("_Tail_Chaos");
+	const FString PackagePath = Folder / AssetName;
+	const FString ObjectPath = PackagePath + TEXT(".") + AssetName;
+	UPhysicsAsset* TailPhysicsAsset = LoadObject<UPhysicsAsset>(nullptr, *ObjectPath);
+	if (!TailPhysicsAsset)
+	{
+		UPackage* Package = CreatePackage(*PackagePath);
+		if (!Package) { return false; }
+		TailPhysicsAsset = DuplicateObject<UPhysicsAsset>(SourcePhysicsAsset, Package, FName(*AssetName));
+		if (!TailPhysicsAsset) { return false; }
+		FAssetRegistryModule::AssetCreated(TailPhysicsAsset);
+	}
+
+	TailPhysicsAsset->Modify();
+	for (USkeletalBodySetup* Body : TailPhysicsAsset->SkeletalBodySetups)
+	{
+		if (Body) { Body->Modify(); Body->PhysicsType = EPhysicsType::PhysType_Kinematic; }
+	}
+	const FReferenceSkeleton& RefSkeleton = Mesh->GetRefSkeleton();
+	TArray<FName> Chain;
+	Chain.Reserve(TailBoneCount);
+	Chain.Add(TailRoot);
+	for (int32 Index = 1; Index < TailBoneCount; ++Index)
+	{
+		Chain.Add(FName(*FString::Printf(TEXT("%s_%03d"), *TailRoot.ToString(), Index)));
+	}
+	for (int32 Index = 0; Index < Chain.Num(); ++Index)
+	{
+		const int32 BoneIndex = RefSkeleton.FindBoneIndex(Chain[Index]);
+		if (BoneIndex == INDEX_NONE) { UE_LOG(LogTemp, Error, TEXT("TailChaos missing expected bone %s"), *Chain[Index].ToString()); return false; }
+		const int32 ExpectedParent = Index == 0 ? RefSkeleton.FindBoneIndex(TEXT("pelvis")) : RefSkeleton.FindBoneIndex(Chain[Index - 1]);
+		// Some skins parent the first tail segment to root. Its physical anchor is still the moving pelvis.
+		const bool bRootBranch = Index == 0 && RefSkeleton.GetParentIndex(BoneIndex) == RefSkeleton.FindBoneIndex(TEXT("root"));
+		if (ExpectedParent == INDEX_NONE || (!bRootBranch && RefSkeleton.GetParentIndex(BoneIndex) != ExpectedParent))
+		{
+			UE_LOG(LogTemp, Error, TEXT("TailChaos parent mismatch bone=%s expected=%s actual=%s"), *Chain[Index].ToString(),
+				ExpectedParent != INDEX_NONE ? *RefSkeleton.GetBoneName(ExpectedParent).ToString() : TEXT("<missing>"),
+				RefSkeleton.GetParentIndex(BoneIndex) >= 0 ? *RefSkeleton.GetBoneName(RefSkeleton.GetParentIndex(BoneIndex)).ToString() : TEXT("<root>"));
+			return false;
+		}
+	}
+
+	FPhysAssetCreateParams CreateParams;
+	int32 ParentBodyIndex = TailPhysicsAsset->FindBodyIndex(TEXT("pelvis"));
+	if (ParentBodyIndex == INDEX_NONE)
+	{
+		ParentBodyIndex = FPhysicsAssetUtils::CreateNewBody(TailPhysicsAsset, TEXT("pelvis"), CreateParams);
+		if (ParentBodyIndex == INDEX_NONE) { return false; }
+		USkeletalBodySetup* PelvisBody = TailPhysicsAsset->SkeletalBodySetups[ParentBodyIndex];
+		PelvisBody->PhysicsType = EPhysicsType::PhysType_Kinematic;
+		FKBoxElem& Anchor = PelvisBody->AggGeom.BoxElems.AddDefaulted_GetRef();
+		Anchor.X = 18.f; Anchor.Y = 14.f; Anchor.Z = 12.f;
+	}
+
+	for (int32 Index = 0; Index < Chain.Num(); ++Index)
+	{
+		const FName BoneName = Chain[Index];
+		int32 BodyIndex = TailPhysicsAsset->FindBodyIndex(BoneName);
+		if (BodyIndex == INDEX_NONE)
+		{
+			BodyIndex = FPhysicsAssetUtils::CreateNewBody(TailPhysicsAsset, BoneName, CreateParams);
+			if (BodyIndex == INDEX_NONE) { return false; }
+		}
+		USkeletalBodySetup* Body = TailPhysicsAsset->SkeletalBodySetups[BodyIndex];
+		Body->Modify();
+		Body->PhysicsType = EPhysicsType::PhysType_Simulated;
+		Body->DefaultInstance.LinearDamping = 2.5f;
+		Body->DefaultInstance.AngularDamping = 5.f;
+		if (Body->AggGeom.SphylElems.IsEmpty())
+		{
+			const int32 ThisBoneIndex = RefSkeleton.FindBoneIndex(BoneName);
+			FVector SegmentVector(0.f, 0.f, 0.f);
+			if (Index + 1 < Chain.Num())
+			{
+				const int32 ChildBone = RefSkeleton.FindBoneIndex(Chain[Index + 1]);
+				SegmentVector = RefSkeleton.GetRefBonePose()[ChildBone].GetTranslation();
+			}
+			else if (Index > 0)
+			{
+				const int32 ParentBone = RefSkeleton.FindBoneIndex(Chain[Index - 1]);
+				SegmentVector = -RefSkeleton.GetRefBonePose()[ThisBoneIndex].GetTranslation();
+				if (SegmentVector.IsNearlyZero()) { SegmentVector = RefSkeleton.GetRefBonePose()[ParentBone].GetTranslation(); }
+			}
+			float SegmentLength = SegmentVector.Size();
+			if (SegmentLength < 4.f) { SegmentLength = 12.f; SegmentVector = FVector(0.f, SegmentLength, 0.f); }
+			const FVector Direction = SegmentVector.GetSafeNormal();
+			const float Radius = FMath::Clamp(SegmentLength * .22f, 2.5f, 6.f);
+			FKSphylElem& Capsule = Body->AggGeom.SphylElems.AddDefaulted_GetRef();
+			Capsule.Radius = Radius;
+			Capsule.Length = FMath::Max(2.f, SegmentLength - Radius * 2.f);
+			Capsule.Center = Direction * SegmentLength * .5f;
+			Capsule.Rotation = FQuat::FindBetweenNormals(FVector::UpVector, Direction).Rotator();
+		}
+		int32 ConstraintIndex = TailPhysicsAsset->FindConstraintIndex(BoneName);
+		if (ConstraintIndex == INDEX_NONE)
+		{
+			ConstraintIndex = FPhysicsAssetUtils::CreateNewConstraint(TailPhysicsAsset, BoneName);
+			if (ConstraintIndex == INDEX_NONE) { return false; }
+		}
+		UPhysicsConstraintTemplate* Constraint = TailPhysicsAsset->ConstraintSetup[ConstraintIndex];
+		if (!Constraint) { return false; }
+		Constraint->Modify();
+		FConstraintInstance& Instance = Constraint->DefaultInstance;
+		Instance.ConstraintBone1 = BoneName;
+		Instance.ConstraintBone2 = Index == 0 ? TEXT("pelvis") : Chain[Index - 1];
+		Instance.SetRefFrame(EConstraintFrame::Frame1, FTransform::Identity);
+		const FTransform ChildRef = RefSkeleton.GetBoneAbsoluteTransform(RefSkeleton.FindBoneIndex(BoneName)).GetRelativeTransform(
+			RefSkeleton.GetBoneAbsoluteTransform(RefSkeleton.FindBoneIndex(Instance.ConstraintBone2)));
+		Instance.SetRefFrame(EConstraintFrame::Frame2, ChildRef);
+		Instance.SetLinearXMotion(LCM_Locked); Instance.SetLinearYMotion(LCM_Locked); Instance.SetLinearZMotion(LCM_Locked);
+		Instance.SetAngularSwing1Motion(ACM_Limited); Instance.SetAngularSwing1Limit(ACM_Limited, 32.f);
+		Instance.SetAngularSwing2Motion(ACM_Limited); Instance.SetAngularSwing2Limit(ACM_Limited, 32.f);
+		Instance.SetAngularTwistMotion(ACM_Limited); Instance.SetAngularTwistLimit(ACM_Limited, 22.f);
+		Instance.SetAngularDriveMode(EAngularDriveMode::SLERP);
+		Instance.SetOrientationDriveSLERP(true);
+		Instance.SetAngularVelocityDriveSLERP(true);
+		Instance.SetAngularDriveParams(500.f, 60.f, 0.f);
+		Instance.SetAngularOrientationTarget(FQuat::Identity);
+		Instance.SetAngularVelocityTarget(FVector::ZeroVector);
+		Constraint->SetDefaultProfile(Instance);
+		TailPhysicsAsset->DisableCollision(BodyIndex, ParentBodyIndex);
+		ParentBodyIndex = BodyIndex;
+	}
+	TailPhysicsAsset->UpdateBodySetupIndexMap();
+	TailPhysicsAsset->UpdateBoundsBodiesArray();
+	TailPhysicsAsset->InvalidateAllPhysicsMeshes();
+	TailPhysicsAsset->PostEditChange();
+	TailPhysicsAsset->MarkPackageDirty();
+
+	UEdGraph* AnimGraph = nullptr;
+	for (UEdGraph* Graph : Blueprint->UbergraphPages)
+	{
+		if (Graph && Graph->GetFName() == TEXT("AnimGraph")) { AnimGraph = Graph; break; }
+	}
+	if (!AnimGraph)
+	{
+		TArray<UEdGraph*> Graphs; Blueprint->GetAllGraphs(Graphs);
+		for (UEdGraph* Graph : Graphs) { if (Graph && Graph->GetFName() == TEXT("AnimGraph")) { AnimGraph = Graph; break; } }
+	}
+	if (!AnimGraph) { return false; }
+	UAnimGraphNode_Root* Root = nullptr;
+	UAnimGraphNode_RigidBody* RigidBodyNode = nullptr;
+	for (UEdGraphNode* Node : AnimGraph->Nodes)
+	{
+		if (auto* Candidate = Cast<UAnimGraphNode_Root>(Node)) { Root = Candidate; }
+		if (auto* Existing = Cast<UAnimGraphNode_RigidBody>(Node); Existing && Existing->Node.OverridePhysicsAsset == TailPhysicsAsset) { RigidBodyNode = Existing; }
+	}
+	if (!Root) { UE_LOG(LogTemp, Error, TEXT("TailChaos could not find AnimGraph root")); return false; }
+	UEdGraphPin* RootInput = nullptr;
+	for (UEdGraphPin* Pin : Root->Pins) { if (Pin && Pin->Direction == EGPD_Input && Pin->PinName == TEXT("Result")) { RootInput = Pin; break; } }
+	if (!RootInput) { return false; }
+	Blueprint->Modify(); AnimGraph->Modify();
+	if (!RigidBodyNode)
+	{
+		FGraphNodeCreator<UAnimGraphNode_RigidBody> Creator(*AnimGraph);
+		RigidBodyNode = Creator.CreateNode();
+		RigidBodyNode->NodePosX = Root->NodePosX - 240; RigidBodyNode->NodePosY = Root->NodePosY;
+		Creator.Finalize();
+	}
+	RigidBodyNode->Modify();
+	RigidBodyNode->Node.OverridePhysicsAsset = TailPhysicsAsset;
+	RigidBodyNode->Node.bDefaultToSkeletalMeshPhysicsAsset = false;
+	RigidBodyNode->Node.bUseDefaultAsSimulated = false;
+	RigidBodyNode->Node.bTransferBoneVelocities = true;
+	// Use world-space motion transfer so actor movement and turns create tail inertia.
+	RigidBodyNode->Node.SimulationSpace = ESimulationSpace::WorldSpace;
+	RigidBodyNode->Node.SimSpaceSettings.WorldAlpha = 0.65f;
+	RigidBodyNode->Node.bOverrideWorldGravity = true;
+	RigidBodyNode->Node.OverrideWorldGravity = FVector::ZeroVector;
+	UEdGraphPin* RigidInput = nullptr; UEdGraphPin* RigidOutput = nullptr;
+	for (UEdGraphPin* Pin : RigidBodyNode->Pins)
+	{
+		if (!Pin) { continue; }
+		if (Pin->PinName == TEXT("ComponentPose") && Pin->Direction == EGPD_Input) { RigidInput = Pin; }
+		if (Pin->PinName == TEXT("Pose") && Pin->Direction == EGPD_Output) { RigidOutput = Pin; }
+	}
+	if (!RigidInput || !RigidOutput) { return false; }
+	UEdGraphPin* PreviousOutput = RootInput->LinkedTo.IsEmpty() ? nullptr : RootInput->LinkedTo[0];
+	if (PreviousOutput && PreviousOutput->GetOwningNode() == RigidBodyNode) { return true; }
+	if (!PreviousOutput && !RigidInput->LinkedTo.IsEmpty()) { PreviousOutput = RigidInput->LinkedTo[0]; }
+	if (!PreviousOutput)
+	{
+		int32 BestX = MIN_int32;
+		for (UEdGraphNode* Node : AnimGraph->Nodes)
+		{
+			if (!Node || Node == Root || Node == RigidBodyNode || Node->NodePosX >= Root->NodePosX) { continue; }
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				if (Pin && Pin->Direction == EGPD_Output && Pin->PinType.PinCategory == UAnimationGraphSchema::PC_Struct && Node->NodePosX > BestX)
+				{
+					BestX = Node->NodePosX; PreviousOutput = Pin;
+				}
+			}
+		}
+	}
+	if (!PreviousOutput) { UE_LOG(LogTemp, Error, TEXT("TailChaos could not recover the AnimGraph source pose")); return false; }
+	const UEdGraphSchema* Schema = AnimGraph->GetSchema();
+	if (RigidInput->LinkedTo.IsEmpty() && !Schema->TryCreateConnection(PreviousOutput, RigidInput))
+	{
+		UE_LOG(LogTemp, Error, TEXT("TailChaos failed source pose connection: %s.%s -> %s.%s"),
+			*PreviousOutput->GetOwningNode()->GetName(), *PreviousOutput->PinName.ToString(), *RigidBodyNode->GetName(), *RigidInput->PinName.ToString());
+		return false;
+	}
+	if (!RootInput->LinkedTo.IsEmpty()) { RootInput->BreakAllPinLinks(); }
+	if (!Schema->TryCreateConnection(RigidOutput, RootInput))
+	{
+		UE_LOG(LogTemp, Error, TEXT("TailChaos failed output pose connection: %s.%s -> %s.%s"),
+			*RigidBodyNode->GetName(), *RigidOutput->PinName.ToString(), *Root->GetName(), *RootInput->PinName.ToString());
+		return false;
+	}
+	if (RootInput->LinkedTo.IsEmpty() || RigidOutput->LinkedTo.IsEmpty()) { return false; }
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	Blueprint->MarkPackageDirty();
+	return Blueprint->Status != BS_Error;
+#else
+	return false;
 #endif
 }
 bool UAscendMeleeEditorLibrary::SetMontageSlot(UAnimMontage* Montage,FName SlotName)
@@ -597,19 +910,51 @@ bool UAscendMeleeEditorLibrary::SetMeleeWindow(UAnimMontage* Montage,float Start
  return false;
 #endif
 }
-bool UAscendMeleeEditorLibrary::SetRangedTiming(UAnimMontage* Montage,float ReleaseTime,float ComboOpenTime,float ComboCloseTime,float BlendTime)
+int32 UAscendMeleeEditorLibrary::GetMeleeBlinkNotifyCount(const UAnimMontage* Montage)
+{
+	int32 Count = 0;
+	if (Montage) { for (const FAnimNotifyEvent& Event : Montage->Notifies) { if (Event.Notify && Event.Notify->IsA<UAscendBlinkBehindTargetNotify>()) { ++Count; } } }
+	return Count;
+}
+bool UAscendMeleeEditorLibrary::SetMeleeBlinkTime(UAnimMontage* Montage, float Time, bool bBranchingPoint)
 {
 #if WITH_EDITOR
- if (!Montage || ReleaseTime<=0 || ComboOpenTime<=ReleaseTime || ComboCloseTime<=ComboOpenTime || ComboCloseTime>=Montage->GetPlayLength() || BlendTime<=0) { return false; }
+	if (!Montage || Time <= 0.f || Time >= Montage->GetPlayLength()) { return false; }
+	Montage->Modify();
+	Montage->Notifies.RemoveAll([](const FAnimNotifyEvent& Event) { return Event.Notify && Event.Notify->IsA<UAscendBlinkBehindTargetNotify>(); });
+	TArray<FName> Tracks; UAnimationBlueprintLibrary::GetAnimationNotifyTrackNames(Montage, Tracks);
+	if (!Tracks.Contains(TEXT("MeleeReposition"))) { UAnimationBlueprintLibrary::AddAnimationNotifyTrack(Montage, TEXT("MeleeReposition")); }
+	UAnimNotify* Notify = UAnimationBlueprintLibrary::AddAnimationNotifyEvent(Montage, TEXT("MeleeReposition"), Time, UAscendBlinkBehindTargetNotify::StaticClass());
+	for (FAnimNotifyEvent& Event : Montage->Notifies)
+	{
+		if (Event.Notify==Notify) { Event.MontageTickType=bBranchingPoint ? EMontageNotifyTickType::BranchingPoint : EMontageNotifyTickType::Queued; }
+	}
+	Montage->PostEditChange(); Montage->MarkPackageDirty(); return Notify != nullptr;
+#else
+	return false;
+#endif
+}
+bool UAscendMeleeEditorLibrary::SetRangedTiming(UAnimMontage* Montage,float ReleaseTime,float ComboOpenTime,float ComboCloseTime,float BlendTime)
+{
+ return SetRangedComboTiming(Montage,{ReleaseTime},ComboOpenTime,ComboCloseTime,BlendTime);
+}
+bool UAscendMeleeEditorLibrary::SetRangedComboTiming(UAnimMontage* Montage,const TArray<float>& ReleaseTimes,float ComboOpenTime,float ComboCloseTime,float BlendTime)
+{
+#if WITH_EDITOR
+ if (!Montage || ReleaseTimes.IsEmpty() || ComboCloseTime<=ComboOpenTime || ComboCloseTime>=Montage->GetPlayLength() || BlendTime<=0) { return false; }
+ float Previous=0.f;
+ for (float Time : ReleaseTimes) { if (Time<=Previous || Time>=ComboOpenTime) { return false; } Previous=Time; }
  Montage->Modify();
  Montage->Notifies.RemoveAll([](const FAnimNotifyEvent& E){ return E.Notify && E.Notify->IsA<UAscendRangedNotify>(); });
  TArray<FName> Tracks; UAnimationBlueprintLibrary::GetAnimationNotifyTrackNames(Montage,Tracks);
  if (!Tracks.Contains(TEXT("RangedCombat"))) { UAnimationBlueprintLibrary::AddAnimationNotifyTrack(Montage,TEXT("RangedCombat")); }
- const float Times[]={ReleaseTime,ComboOpenTime,ComboCloseTime};
- for (int32 Index=0;Index<3;++Index)
+ TArray<float> Times=ReleaseTimes; Times.Add(ComboOpenTime); Times.Add(ComboCloseTime);
+ for (int32 Index=0;Index<Times.Num();++Index)
  {
   auto* Notify=Cast<UAscendRangedNotify>(UAnimationBlueprintLibrary::AddAnimationNotifyEvent(Montage,TEXT("RangedCombat"),Times[Index],UAscendRangedNotify::StaticClass()));
-  if (!Notify) { return false; } Notify->Event=static_cast<EAscendRangedEvent>(Index);
+  if (!Notify) { return false; }
+  Notify->Event=Index<ReleaseTimes.Num() ? EAscendRangedEvent::Release : (Index==ReleaseTimes.Num() ? EAscendRangedEvent::ComboOpen : EAscendRangedEvent::ComboClose);
+  Notify->ShotIndex=Index<ReleaseTimes.Num() ? Index : 0;
  }
  Montage->BlendIn.SetBlendTime(BlendTime); Montage->BlendOut.SetBlendTime(BlendTime);
  Montage->PostEditChange(); Montage->MarkPackageDirty(); return true;
@@ -620,8 +965,14 @@ bool UAscendMeleeEditorLibrary::SetRangedTiming(UAnimMontage* Montage,float Rele
 FVector UAscendMeleeEditorLibrary::GetRangedTiming(const UAnimMontage* Montage)
 {
  FVector Times(-1,-1,-1);
- if (Montage) { for (const auto& E : Montage->Notifies) { if (const auto* N=Cast<UAscendRangedNotify>(E.Notify)) { Times[static_cast<int32>(N->Event)]=E.GetTime(); } } }
+ if (Montage) { for (const auto& E : Montage->Notifies) { if (const auto* N=Cast<UAscendRangedNotify>(E.Notify)) { auto& Time=Times[static_cast<int32>(N->Event)]; Time=Time<0 ? E.GetTime() : FMath::Min(Time,static_cast<double>(E.GetTime())); } } }
  return Times;
+}
+TArray<float> UAscendMeleeEditorLibrary::GetRangedReleaseTimes(const UAnimMontage* Montage)
+{
+ TArray<float> Times;
+ if (Montage) { for (const auto& E : Montage->Notifies) { if (const auto* N=Cast<UAscendRangedNotify>(E.Notify); N && N->Event==EAscendRangedEvent::Release) { Times.Add(E.GetTime()); } } }
+ Times.Sort(); return Times;
 }
 bool UAscendMeleeEditorLibrary::SetRangedReleaseTime(UAnimMontage* Montage,float Time)
 {
@@ -715,4 +1066,16 @@ TArray<FName> UAscendMeleeEditorLibrary::GetNiagaraUserParameterNames(UNiagaraSy
  TArray<FName> Names;
  if (System) { for (const auto& Variable : System->GetExposedParameters().ReadParameterVariables()) { Names.Add(Variable.GetName()); } }
  return Names;
+}
+
+TArray<FVector2D> UAscendMeleeEditorLibrary::GetMeleeWindows(const UAnimMontage* Montage)
+{
+    TArray<FVector2D> Result;
+#if WITH_EDITOR
+    if (Montage)
+        for (const auto& Event : Montage->Notifies)
+            if (Cast<UAscendMeleeWindow>(Event.NotifyStateClass))
+                Result.Add(FVector2D(Event.GetTime(), Event.GetTime() + Event.GetDuration()));
+#endif
+    return Result;
 }

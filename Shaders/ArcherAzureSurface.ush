@@ -1,0 +1,48 @@
+struct FAzureSurface
+{
+    float Density(Texture2D field, SamplerState samp, float2 uv)
+    {
+        // Convert normalized canvas mass to the preview's splatted density units.
+        return 8 * Texture2DSampleLevel(field, samp, saturate(uv), 0).b;
+    }
+
+    // Integrate neighbouring texels contiguously. Sparse offset samples can
+    // reproduce one occupied cell several times as a trail thins out.
+    float4 MintSurface(Texture2D field, float2 uv, uint2 extent, float radius, out float support)
+    {
+        float2 pos=uv*extent-.5;
+        int2 center=int2(floor(pos+.5));
+        int reach=int(ceil(radius));
+        float mass=0, weight=0, ageMass=0, outerMass=0, outerWeight=0;
+        float2 gradMass=0, gradWeight=0;
+        [loop] for(int y=-reach;y<=reach;y++)
+        [loop] for(int x=-reach;x<=reach;x++)
+        {
+            int2 q=center+int2(x,y);
+            float2 delta=float2(q)-pos;
+            float t=saturate(1-dot(delta,delta)/(radius*radius));
+            if(t<=0)continue;
+            float2 state=field.Load(int3(clamp(q,int2(0,0),int2(extent)-1),0)).ba;
+            float k=t*t;
+            float2 dk=4*t*delta/(radius*radius);
+            mass+=k*state.x; weight+=k;
+            ageMass+=k*state.x*state.y;
+            gradMass+=dk*state.x; gradWeight+=dk;
+            outerMass+=t*state.x; outerWeight+=t;
+        }
+        float mean=mass/max(weight,.00001);
+        support=8*outerMass/max(outerWeight,.00001);
+        return float4(8*(gradMass-mean*gradWeight)/max(weight,.00001),
+                      saturate(ageMass/max(mass,.00001)),8*mean);
+    }
+
+    float4 Field(Texture2D field, SamplerState samp, float2 uv, float2 stepUV)
+    {
+        float d = Density(field, samp, uv);
+        float left = Density(field, samp, uv - float2(stepUV.x, 0));
+        float right = Density(field, samp, uv + float2(stepUV.x, 0));
+        float up = Density(field, samp, uv - float2(0, stepUV.y));
+        float down = Density(field, samp, uv + float2(0, stepUV.y));
+        return float4((right-left)*.5, (down-up)*.5, (left+right+up+down+4*d)/8, d);
+    }
+};

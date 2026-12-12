@@ -48,11 +48,14 @@ for field in ['idle_to_combat','combat_to_idle','walk_to_combat','combat_to_walk
 for name in ['relaxed_blendspace','combat_blendspace']:
     blend=unreal.load_asset(setup[name]);assert len(blend.get_editor_property('sample_data'))==27
 before=setup['attack_signature']
-assert before['light']==[m.get_path_name() for m in profile.get_editor_property('ranged_light_montages')]
+assert before['light']==[profile.get_ranged_stage(False,i).montage.get_path_name() for i in range(profile.get_ranged_stage_count(False))]
+if 'heavy_stages' in before:
+    assert before['heavy_stages']==[profile.get_ranged_stage(True,i).montage.get_path_name() for i in range(profile.get_ranged_stage_count(True))]
+    assert before['stage_settings']==[str(s) for s in list(profile.ranged_light_stages)+list(profile.ranged_heavy_stages)]
 assert before['heavy']==profile.get_editor_property('ranged_heavy_montage').get_path_name()
 assert before['attack_speed']==profile.get_editor_property('attack_speed_multiplier')
 assert before['heavy_pierces']==profile.get_editor_property('ranged_heavy_attack').get_editor_property('pierce_enemies')
-for montage in profile.get_editor_property('ranged_light_montages'):
+for montage in [profile.get_ranged_stage(False,i).montage for i in range(profile.get_ranged_stage_count(False))]:
     assert str(unreal.AscendMeleeEditorLibrary.get_montage_slot(montage))=='RangedSlot'
     timing=unreal.AscendMeleeEditorLibrary.get_ranged_timing(montage)
     assert 0<timing.x<timing.y<timing.z<montage.get_play_length()

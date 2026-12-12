@@ -1,4 +1,7 @@
 #include "UI/AscendAbilitySystemWidget.h"
+#include "UI/AscendCombatHUDWidget.h"
+#include "Combat/Elements/AscendElementAffinityWidget.h"
+#include "GameFramework/PlayerController.h"
 
 #include "AbilitySystem/AscendAbilitySystemComponent.h"
 #include "AbilitySystem/Attributes/AscendAttributeSet.h"
@@ -75,8 +78,36 @@ float UAscendAbilitySystemWidget::GetAttackSpeed() const
 		: 0.0f;
 }
 
+void UAscendAbilitySystemWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	auto* Controller = GetOwningPlayer();
+	if (bUseCombatHUD && Controller && Controller->IsLocalController())
+	{
+		if (!CombatHUDWidget)
+		{
+			CombatHUDWidget = CreateWidget<UAscendCombatHUDWidget>(Controller);
+			if (CombatHUDWidget) { CombatHUDWidget->AddToPlayerScreen(6); }
+		}
+		// Keep the existing Blueprint attribute bridge alive; its old debug layout is hidden.
+		if (CombatHUDWidget) { SetVisibility(ESlateVisibility::Collapsed); }
+	}
+	if (!bUseCombatHUD && bShowElementAffinity && Controller && Controller->IsLocalController() && !ElementAffinityWidget)
+	{
+		ElementAffinityWidget = CreateWidget<UAscendElementAffinityWidget>(Controller);
+		if (ElementAffinityWidget)
+		{
+			ElementAffinityWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
+			ElementAffinityWidget->AddToPlayerScreen(5);
+			ElementAffinityWidget->SetPositionInViewport(ElementAffinityPosition, false);
+		}
+	}
+}
+
 void UAscendAbilitySystemWidget::NativeDestruct()
 {
+	if (CombatHUDWidget) { CombatHUDWidget->RemoveFromParent(); CombatHUDWidget = nullptr; }
+	if (ElementAffinityWidget) { ElementAffinityWidget->RemoveFromParent(); ElementAffinityWidget = nullptr; }
 	UnbindFromCurrentASC();
 	Super::NativeDestruct();
 }

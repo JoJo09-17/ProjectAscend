@@ -1,0 +1,90 @@
+#include "/Engine/Public/Platform.ush"
+Texture2D Source,Particle,Weight,Before,Grid,Pressure;
+float4 Step; // seconds, PIC/FLIP blend, velocity retention, lifetime
+int2 Extent;
+float Gravity;
+float4 Gather; // target UV, core radius, capture radius
+bool Inside(int2 p){return all(p>=0)&&all(p<Extent);}
+float2 Velocity(int2 p){return Inside(p)?Grid.Load(int3(p,0)).xy:0;}
+float P(int2 p){return Inside(p)?Pressure.Load(int3(p,0)).x:0;}
+float2 SampleVelocity(Texture2D t,float2 pos){
+    int2 b=floor(pos); float2 f=frac(pos);
+    return lerp(lerp(t.Load(int3(clamp(b,0,Extent-1),0)).xy,t.Load(int3(clamp(b+int2(1,0),0,Extent-1),0)).xy,f.x),
+                lerp(t.Load(int3(clamp(b+int2(0,1),0,Extent-1),0)).xy,t.Load(int3(clamp(b+1,0,Extent-1),0)).xy,f.x),f.y);
+}
+float4 MainPS(float4 screen:SV_Position):SV_Target0{
+    int2 c=int2(screen.xy);
+#if FLIP_STAGE==0
+    float2 momentum=0;float mass=0;
+    [unroll]for(int y=-1;y<=1;y++)[unroll]for(int x=-1;x<=1;x++){
+        int2 q=c+int2(x,y);if(!Inside(q))continue;
+        float4 marker=Particle.Load(int3(q,0));float2 w=saturate(1-abs(float2(x,y)+marker.xy));
+        float m=w.x*w.y*Weight.Load(int3(q,0)).x;momentum+=m*marker.zw;mass+=m;
+    }
+    return float4(momentum/max(mass,1e-5),mass,0);
+#elif FLIP_STAGE==1
+    float4 old=Before.Load(int3(c,0)),s=Source.Load(int3(c,0));
+    float m=max(0,s.b);float2 force=s.rg*float2(Extent);
+    return float4(old.xy*Step.z+force+float2(0,Gravity*Step.x),old.z+m,0);
+#elif FLIP_STAGE==2 || FLIP_STAGE==3
+    int2 X=int2(1,0),Y=int2(0,1);
+    if(Grid.Load(int3(c,0)).z<1e-5)return 0;
+#if FLIP_STAGE==2
+    float div=.5*(Velocity(c+X).x-Velocity(c-X).x+Velocity(c+Y).y-Velocity(c-Y).y);
+    return (P(c+X)+P(c-X)+P(c+Y)+P(c-Y)-div)*.25;
+#else
+    return float4(Velocity(c)-.5*float2(P(c+X)-P(c-X),P(c+Y)-P(c-Y)),0,0);
+#endif
+#elif FLIP_STAGE==4
+    float4 particle=Particle.Load(int3(c,0));float2 pos=c+particle.xy;
+    float2 v=SampleVelocity(Grid,pos);
+    float2 flip=particle.zw+v-SampleVelocity(Before,pos);
+    float2 carried=lerp(v,flip,Step.y);
+    if (Gather.w>0) {
+        float2 radial=(pos+.5-Gather.xy*Extent)/Extent.x;
+        float distance=length(radial);
+        float capture=1.-smoothstep(Gather.z,Gather.w,distance);
+        // Give arriving markers an inward drift and a circulating velocity across the core.
+        // Keep the core filled. Pull only the exterior strongly toward its surface.
+        float inward=.35+7.65*saturate((distance-Gather.z)/max(distance,.0001));
+        float2 drift=-radial*inward;
+        float2 swirl=float2(-radial.y,radial.x)*4.;
+        float2 target=(drift+swirl)*Extent.x;
+        float blend=1.-exp(-14.*Step.x*capture);
+        v=lerp(v,target,blend);
+        carried=lerp(carried,target,blend);
+    }
+    return float4(particle.xy+clamp(v*Step.x,-.95,.95),carried);
+#elif FLIP_STAGE==5 || FLIP_STAGE==6
+    // Conservative binning after advection. Merge markers arriving in the same cell.
+    float added=max(0,Source.Load(int3(c,0)).b);
+    if(added<.0001)added=0;
+    float m=added,ageSum=added*Step.w;float4 sum=float4(0,0,Velocity(c))*added;
+    [unroll]for(int y=-1;y<=1;y++)[unroll]for(int x=-1;x<=1;x++){
+        int2 q=c+int2(x,y);if(!Inside(q))continue;
+        float2 wt=Weight.Load(int3(q,0)).xy;if(wt.x<=0||wt.y<=Step.x)continue;
+        float4 marker=Particle.Load(int3(q,0));marker.xy+=float2(x,y);
+        if(any(marker.xy<-.5)||any(marker.xy>=.5))continue;
+        float mass=wt.x*min(1,(wt.y-Step.x)/max(.0001,min(wt.y,Step.w*.4)));
+        sum+=mass*marker;m+=mass;ageSum+=mass*(wt.y-Step.x);
+    }
+#if FLIP_STAGE==5
+    return sum/max(m,1e-5);
+#else
+    return float4(min(m,8),ageSum/max(m,1e-5),0,0);
+#endif
+#elif FLIP_STAGE==8
+    float4 source=Particle.Load(int3(c,0));
+    return float4(source.xy*Step.z+float2(0,Gravity*Step.x),source.zw);
+#elif FLIP_STAGE==9
+    return float4(Velocity(c),Before.Load(int3(c,0)).xy);
+#elif FLIP_STAGE==10
+    float4 source=Particle.Load(int3(c,0));
+    return float4(Velocity(c)/float2(Extent),source.z,smoothstep(0,.4,source.w));
+#else
+    float2 massLife = Weight.Load(int3(c,0)).xy;
+    // Age is a display signal. Keep mass and velocity available for the next step.
+    float remaining = saturate(massLife.y / max(Step.w * .4, .0001));
+    return float4(Particle.Load(int3(c,0)).zw/float2(Extent), massLife.x, smoothstep(0,1,remaining));
+#endif
+}

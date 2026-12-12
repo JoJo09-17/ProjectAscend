@@ -1,0 +1,583 @@
+#include "/Engine/Public/Platform.ush"
+#include "/Plugin/AscendSlimeGPU/SlimeSolverCommon.ush"
+
+uint ParticleCount;
+uint ControllerCount;
+uint ColliderCount;
+uint PlaneCount;
+uint HashMask;
+uint GroupCount;
+uint SolverFlags; // disable flat floor=1, skip collision=2, force main=4, landing settle=8, fusion=16
+float FixedDeltaTime;
+float PredictStep;
+float Gravity;
+float ViscosityStrength;
+float FloorY;
+float BodyCeilingY;
+float ColliderFriction;
+float MaxParticleSpeed;
+float4 CommandPointRadius;
+float4 CommandDirectionStrength;
+float4 CommandExtra;
+uint4 CommandMetadata;
+uint OwnParticleCount;
+float OwnScale;
+float DonorScale;
+float3 OwnOffset;
+float3 DonorOffset;
+uint DonorGroupOffset;
+
+StructuredBuffer<FSlimeParticle> InputParticles;
+StructuredBuffer<FSlimeParticle> PredictedParticles;
+StructuredBuffer<FSlimeParticle> OldParticles;
+StructuredBuffer<FSlimeParticle> DonorParticles;
+StructuredBuffer<FSlimeController> Controllers;
+StructuredBuffer<FSlimeCollider> Colliders;
+StructuredBuffer<float4> ConvexPlanes;
+StructuredBuffer<FSlimeGroupSummary> GroupSummaries;
+StructuredBuffer<uint> HashHeads;
+StructuredBuffer<uint> HashNext;
+StructuredBuffer<float> Lambdas;
+StructuredBuffer<uint4> CommandInfo;
+RWStructuredBuffer<FSlimeParticle> OutputParticles;
+RWStructuredBuffer<uint> OutHashHeads;
+RWStructuredBuffer<uint> OutHashNext;
+RWStructuredBuffer<float> OutLambdas;
+RWStructuredBuffer<FSlimeGroupSummary> OutGroupSummaries;
+RWStructuredBuffer<uint4> OutCommandInfo;
+RWStructuredBuffer<uint> ControlledGroup;
+
+bool IsControlled(FSlimeParticle P)
+{
+    return (SolverFlags & 4u) != 0u || P.Metadata.x == ControlledGroup[0];
+}
+
+FSlimeController ParticleController(FSlimeParticle P)
+{
+    bool Main = IsControlled(P);
+    FSlimeController C = Controllers[Main ? 0u : min(1u, ControllerCount - 1u)];
+    if (Main && (SolverFlags & 16u) != 0u)
+    {
+        // Includes sparse particles with no visible CCA group. Recall uses the
+        // same force-main routing but retains its authored long-range grip.
+        float Furthest = GroupSummaries[GroupCount].BoundsMin.w;
+        C.GripRestoreWriggle.x = max(C.CenterRadius.w * 2.2f, Furthest + C.CenterRadius.w * 2.f);
+    }
+    if (!Main && P.Metadata.x < GroupCount)
+    {
+        FSlimeGroupSummary S = GroupSummaries[P.Metadata.x];
+        C.CenterRadius.xyz = S.CenterCount.xyz;
+        C.VelocityConcentration.xyz = S.VelocityCoreCount.xyz;
+        if (ControllerCount < 2u) C.VelocityConcentration.w *= .85f;
+        float3 HalfExtent = max((S.BoundsMax.xyz - S.BoundsMin.xyz) * .5f, 0.f);
+        C.CenterRadius.w = max(1.f, (HalfExtent.x + HalfExtent.y + HalfExtent.z) * .6f);
+        C.GripRestoreWriggle = float4(C.CenterRadius.w * 2.2f, 0, 0, 0);
+        C.Flags.x = 64u; // no actor velocity, floor, ceiling, spread, or hop inheritance
+    }
+    return C;
+}
+
+FSlimeParticle ApplyForce(uint Index)
+{
+    FSlimeParticle P = InputParticles[Index];
+    bool Hit = P.VelocityHitResponse.w > 0.f;
+    P.VelocityHitResponse.w = max(0.f, P.VelocityHitResponse.w - FixedDeltaTime);
+    // CPU fusion/recall clears ballistic flight every fixed update. Newly
+    // invisible/unowned particles must also gather, without changing visible IDs.
+    if ((SolverFlags & 4u) != 0u) P.PositionBallistic.w = 0.f;
+    if (P.PositionBallistic.w > 0.f)
+    {
+        P.VelocityHitResponse.xyz = P.VelocityHitResponse.xyz * .997f + float3(0, Gravity * FixedDeltaTime, 0);
+        P.PositionBallistic.w = max(0.f, P.PositionBallistic.w - FixedDeltaTime);
+        P.PositionBallistic.xyz += P.VelocityHitResponse.xyz * PredictStep;
+        return P;
+    }
+    float3 V = P.VelocityHitResponse.xyz * .99f + float3(0, Gravity * FixedDeltaTime, 0);
+    if (ControllerCount > 0u && (P.Metadata.x < GroupCount || (SolverFlags & 4u) != 0u))
+    {
+        FSlimeController C = ParticleController(P);
+        float3 Target = C.CenterRadius.xyz;
+        if (C.GripRestoreWriggle.z > 0.f)
+        {
+            float3 Fwd = dot(C.VelocityConcentration.xyz, C.VelocityConcentration.xyz) > .01f
+                ? SlimeSafeNormal(float3(C.VelocityConcentration.x, 0, C.VelocityConcentration.z)) : float3(1, 0, 0);
+            float3 Side = float3(-Fwd.z, 0, Fwd.x);
+            float Along = dot(P.PositionBallistic.xyz - C.CenterRadius.xyz, Fwd);
+            Target += Side * sin(C.GripRestoreWriggle.w + Along * 1.8f) * C.GripRestoreWriggle.z
+                + float3(0, sin(C.GripRestoreWriggle.w * 1.35f + Along * .9f) * C.GripRestoreWriggle.z * .55f, 0);
+        }
+        float3 ToCenter = Target + float3(0, C.CenterRadius.w * .05f, 0) - P.PositionBallistic.xyz;
+        float Len = length(ToCenter);
+        float Grip = max(C.GripRestoreWriggle.x, .01f);
+        float Falloff = saturate(1.f - Len / Grip); Falloff *= Falloff;
+        float Concentration = C.VelocityConcentration.w;
+        if (Falloff > 0.f)
+        {
+            if ((C.Flags.x & 4u) != 0u)
+            {
+                float3 Radial = float3(P.PositionBallistic.x - C.CenterRadius.x, 0, P.PositionBallistic.z - C.CenterRadius.z);
+                float RadLen = length(Radial);
+                float MaxR = C.Spread.y > .001f ? C.Spread.y : Grip;
+                if (RadLen > .001f)
+                {
+                    float3 RadialDir = Radial / RadLen;
+                    if (RadLen < MaxR * .92f && C.Spread.x > 0.f)
+                        V += RadialDir * (C.Spread.x * FixedDeltaTime * (1.f - pow(RadLen / (MaxR * .92f), 2.f)));
+                    else if (RadLen > MaxR)
+                    {
+                        V -= RadialDir * ((RadLen - MaxR) * 8.f * FixedDeltaTime);
+                        V.xz *= .92f;
+                    }
+                }
+                float3 H = float3(ToCenter.x, 0, ToCenter.z);
+                float L = length(H);
+                if (L > .0001f) V += H / L * (Concentration * FixedDeltaTime * min(1.f, L) * Falloff);
+            }
+            else if ((C.Flags.x & 2u) != 0u)
+            {
+                float Blend = lerp(1.f, Len * .1f, Concentration * .002f);
+                Blend = lerp(.15f, Blend, 1.f - Falloff * .85f);
+                V = lerp(C.VelocityConcentration.xyz, V, lerp(Blend, 1.f, 1.f - Falloff));
+                V += SlimeSafeNormal(ToCenter) * (Concentration * FixedDeltaTime * min(1.f, Len) * Falloff);
+            }
+            else
+            {
+                float Radius = max(C.CenterRadius.w, .01f);
+                float Stick = Len < Radius ? 1.f : pow(saturate(1.f - (Len - Radius) / max(Grip - Radius, .01f)), 2.f);
+                if (Stick > .0001f)
+                {
+                    float T = lerp(1.f, Len * .1f, Concentration * .002f);
+                    float3 Matched = Hit ? V : lerp(C.VelocityConcentration.xyz, V, T);
+                    if ((C.Flags.x & 1u) != 0u && !Hit)
+                    {
+                        float AirMatch = (C.Flags.x & 8u) != 0u ? clamp(abs(C.VelocityConcentration.y) * .2f, 0.f, .7f) : 0.f;
+                        Matched.y = lerp(Matched.y, C.VelocityConcentration.y, AirMatch);
+                        Matched.xz = lerp(Matched.xz, C.VelocityConcentration.xz, lerp(.35f, .7f, Stick) * Falloff);
+                    }
+                    V = Matched + SlimeSafeNormal(ToCenter) * (Concentration * FixedDeltaTime * min(1.f, Len) * Stick * (Hit ? .15f : 1.f));
+                    if (C.GripRestoreWriggle.y > 0.f && !Hit)
+                    {
+                        float Dy = Target.y - P.PositionBallistic.y;
+                        if (Dy > .05f) V.y += min(Dy * C.GripRestoreWriggle.y * FixedDeltaTime, (C.Flags.x & 16u) != 0u ? .08f : .22f) * Stick;
+                    }
+                    if ((C.Flags.x & 16u) != 0u && !Hit) V.y = clamp(V.y, -6.f, 1.2f);
+                    if ((C.Flags.x & 1u) != 0u && (C.Flags.x & 32u) == 0u && !Hit)
+                    {
+                        float3 Rel = V - C.VelocityConcentration.xyz;
+                        float Speed = length(Rel);
+                        if (Speed > 4.2f) V = C.VelocityConcentration.xyz + Rel * (4.2f / Speed);
+                    }
+                }
+            }
+        }
+    }
+    P.PositionBallistic.xyz += V * PredictStep;
+    if ((SolverFlags & 2u) == 0u && IsControlled(P) && P.PositionBallistic.y > BodyCeilingY)
+    {
+        P.PositionBallistic.y = BodyCeilingY;
+        V.y = min(V.y, 0.f);
+    }
+    P.VelocityHitResponse.xyz = V;
+    return P;
+}
+
+void ResolveCollider(FSlimeCollider C, inout float3 Position, inout float3 Velocity)
+{
+    float3 N = float3(0, 1, 0);
+    if (C.Metadata.x == 1u || C.Metadata.x == 2u)
+    {
+        float3 Center = C.CenterRadius.xyz;
+        if (C.Metadata.x == 2u)
+        {
+            float3 A = Center - C.Axis1.xyz * C.Axis0HalfHeight.w;
+            float3 AB = C.Axis1.xyz * (2.f * C.Axis0HalfHeight.w);
+            Center = A + AB * saturate(dot(Position - A, AB) / max(dot(AB, AB), 1.e-8f));
+        }
+        float3 Delta = Position - Center;
+        float L = length(Delta);
+        if (L >= C.CenterRadius.w || L < 1.e-6f) return;
+        N = Delta / L; Position = Center + N * C.CenterRadius.w;
+    }
+    else if (C.Metadata.x == 3u)
+    {
+        if (C.Metadata.z == 0u || C.Metadata.y + C.Metadata.z > PlaneCount) return;
+        float Penetration = 3.402823e38f;
+        for (uint I = 0u; I < C.Metadata.z; ++I)
+        {
+            float4 Plane = ConvexPlanes[C.Metadata.y + I];
+            float SignedDistance = dot(Plane.xyz, Position) - Plane.w;
+            if (SignedDistance > 0.f) return;
+            // Terrain prism side planes bound a triangle; only its first (top)
+            // plane is a contact surface, so adjacent triangles cannot kick
+            // particles sideways at their shared edge.
+            if (((C.Metadata.w & 1u) != 0u && I == 0u)
+                || ((C.Metadata.w & 1u) == 0u && -SignedDistance < Penetration))
+            { Penetration = -SignedDistance; N = Plane.xyz; }
+        }
+        Position += N * Penetration;
+    }
+    else
+    {
+        float3 Delta = Position - C.CenterRadius.xyz;
+        float3 Local = float3(dot(Delta, C.Axis0HalfHeight.xyz), dot(Delta, C.Axis1.xyz), dot(Delta, C.Axis2.xyz));
+        if (any(abs(Local) >= C.Extent.xyz)) return;
+        float3 Remain = C.Extent.xyz - abs(Local);
+        uint Axis = Remain.y < Remain.x ? 1u : 0u;
+        if (Remain.z < Remain[Axis]) Axis = 2u;
+        float Sign = Local[Axis] >= 0.f ? 1.f : -1.f;
+        Local[Axis] = Sign * C.Extent[Axis];
+        Position = C.CenterRadius.xyz + C.Axis0HalfHeight.xyz * Local.x + C.Axis1.xyz * Local.y + C.Axis2.xyz * Local.z;
+        N = (Axis == 0u ? C.Axis0HalfHeight.xyz : Axis == 1u ? C.Axis1.xyz : C.Axis2.xyz) * Sign;
+    }
+    float Vn = dot(Velocity, N);
+    if (Vn < 0.f)
+    {
+        Velocity -= N * Vn;
+        Velocity = (Velocity - N * dot(Velocity, N)) * (1.f - ColliderFriction);
+    }
+}
+
+[numthreads(64, 1, 1)]
+void MainCS(uint3 DispatchId : SV_DispatchThreadID)
+{
+    uint I = DispatchId.x;
+#if SLIME_STAGE == 0
+    if (I < ParticleCount) OutputParticles[I] = ApplyForce(I);
+#elif SLIME_STAGE == 1
+    if (I >= ParticleCount) return;
+    uint Bucket = SlimeCellHash(int3(floor(InputParticles[I].PositionBallistic.xyz)), HashMask);
+    uint Previous;
+    InterlockedExchange(OutHashHeads[Bucket], I, Previous);
+    OutHashNext[I] = Previous;
+#elif SLIME_STAGE == 2 || SLIME_STAGE == 3 || SLIME_STAGE == 4
+    if (I >= ParticleCount) return;
+    FSlimeParticle P = PredictedParticles[I];
+    float3 Position = P.PositionBallistic.xyz;
+    float3 Accum = 0.f;
+    float Rho = 0.f, SigmaGrad = 0.f;
+    int3 Cell = int3(floor(Position));
+    if (P.PositionBallistic.w <= 0.f)
+    {
+        [loop] for (int Dz = -1; Dz <= 1; ++Dz)
+        [loop] for (int Dy = -1; Dy <= 1; ++Dy)
+        [loop] for (int Dx = -1; Dx <= 1; ++Dx)
+        {
+            int3 QueryCell = Cell + int3(Dx, Dy, Dz);
+            uint J = HashHeads[SlimeCellHash(QueryCell, HashMask)];
+            [loop] while (J != 0xffffffffu)
+            {
+                FSlimeParticle Other = PredictedParticles[J];
+                if (J != I && Other.PositionBallistic.w <= 0.f && all(int3(floor(Other.PositionBallistic.xyz)) == QueryCell))
+                {
+                    float3 D = Position - Other.PositionBallistic.xyz;
+                    float R2 = dot(D, D);
+                    if (R2 < 1.f)
+                    {
+#if SLIME_STAGE == 2
+                        Rho += SlimePoly6(R2) / 1.5f;
+                        float3 GradJ = SlimeSafeNormal(D) * (SlimeSpikyDerivative(sqrt(R2)) / 1.5f);
+                        SigmaGrad += dot(GradJ, GradJ); Accum += GradJ;
+#elif SLIME_STAGE == 3
+                        float Corr = SlimePoly6(R2) / SlimePoly6(.0625f);
+                        float SCorr = -.035f * Corr * Corr * Corr * Corr;
+                        Accum += SlimeSafeNormal(D) * SlimeSpiky(sqrt(R2)) * (Lambdas[I] + Lambdas[J] + SCorr);
+#else
+                        Accum += (InputParticles[J].VelocityHitResponse.xyz - InputParticles[I].VelocityHitResponse.xyz) * SlimePoly6(R2);
+#endif
+                    }
+                }
+                J = HashNext[J];
+            }
+        }
+    }
+#if SLIME_STAGE == 2
+    float C = max(-.15f, Rho / 1.5f - 1.f);
+    OutLambdas[I] = P.PositionBallistic.w > 0.f ? 0.f : clamp(-C / (SigmaGrad + dot(Accum, Accum) + 1.e-5f), -2.5f, 2.5f);
+#elif SLIME_STAGE == 3
+    float3 Dp = Accum / 1.5f;
+    float DpLength = length(Dp);
+    if (DpLength > .35f) Dp *= .35f / DpLength;
+    Position -= Dp;
+    float3 V = (Position - OldParticles[I].PositionBallistic.xyz) / FixedDeltaTime;
+    if ((SolverFlags & 1u) == 0u && IsControlled(P) && P.PositionBallistic.w <= 0.f) Position.y = max(FloorY, Position.y);
+    if ((SolverFlags & 2u) == 0u)
+    {
+        if (IsControlled(P) && P.PositionBallistic.w <= 0.f && Position.y > BodyCeilingY) { Position.y = BodyCeilingY; V.y = min(V.y, 0.f); }
+        for (uint K = 0u; K < ColliderCount; ++K)
+        {
+            FSlimeCollider Col = Colliders[K];
+            if (any(Position < Col.BoundsMin.xyz) || any(Position > Col.BoundsMax.xyz)) continue;
+            ResolveCollider(Col, Position, V); ResolveCollider(Col, Position, V);
+        }
+    }
+    float Cap = P.PositionBallistic.w > 0.f ? 80.f : MaxParticleSpeed;
+    P.PositionBallistic.xyz = Position;
+    P.VelocityHitResponse.xyz = SlimeSafeNormal(V) * min(Cap, length(V));
+    OutputParticles[I] = P;
+#else
+    FSlimeParticle Result = InputParticles[I];
+    Result.VelocityHitResponse.xyz += Accum / 1.5f * ViscosityStrength * FixedDeltaTime;
+    if ((SolverFlags & 8u) != 0u && IsControlled(Result) && Result.PositionBallistic.w <= 0.f && Result.VelocityHitResponse.w <= 0.f)
+    {
+        Result.VelocityHitResponse.y = min(Result.VelocityHitResponse.y, .6f);
+        if (Result.VelocityHitResponse.y > 0.f) Result.VelocityHitResponse.y *= .35f;
+    }
+    OutputParticles[I] = Result;
+#endif
+#elif SLIME_STAGE == 5
+    if (I > GroupCount) return;
+    FSlimeGroupSummary S;
+    S.CenterCount = 0.f; S.VelocityCoreCount = 0.f;
+    S.BoundsMin = float4(3.402823e38f, 3.402823e38f, 3.402823e38f, 0);
+    S.BoundsMax = -S.BoundsMin;
+    uint J = I == GroupCount ? 0u : HashHeads[I];
+    [loop] while (J != 0xffffffffu && J < ParticleCount)
+    {
+        FSlimeParticle P = InputParticles[J];
+        S.CenterCount += float4(P.PositionBallistic.xyz, 1.f);
+        S.VelocityCoreCount += float4(P.VelocityHitResponse.xyz, (P.Metadata.y & 1u) != 0u ? 1.f : 0.f);
+        S.BoundsMin.xyz = min(S.BoundsMin.xyz, P.PositionBallistic.xyz);
+        S.BoundsMax.xyz = max(S.BoundsMax.xyz, P.PositionBallistic.xyz);
+        if (I == GroupCount && (SolverFlags & 16u) != 0u && ControllerCount > 0u)
+            S.BoundsMin.w = max(S.BoundsMin.w, distance(P.PositionBallistic.xyz, Controllers[0].CenterRadius.xyz));
+        J = I == GroupCount ? J + 1u : HashNext[J];
+    }
+    if (S.CenterCount.w > 0.f)
+    {
+        S.CenterCount.xyz /= S.CenterCount.w;
+        S.VelocityCoreCount.xyz /= S.CenterCount.w;
+    }
+    else { S.BoundsMin = 0.f; S.BoundsMax = 0.f; }
+    OutGroupSummaries[I] = S;
+#elif SLIME_STAGE == 6
+    if (I >= ParticleCount) return;
+    uint Group = InputParticles[I].Metadata.x;
+    uint Previous = 0xffffffffu;
+    if (Group < GroupCount) InterlockedExchange(OutHashHeads[Group], I, Previous);
+    OutHashNext[I] = Previous;
+#elif SLIME_STAGE == 7
+    // One thread resolves topology-sensitive command decisions entirely on GPU.
+    if (I != 0u) return;
+    uint Target = CommandMetadata.y;
+    if (CommandMetadata.x == 4u && Target == 0xffffffffu) Target = ControlledGroup[0];
+    if (Target == 0xffffffffu && (CommandMetadata.x == 0u || CommandMetadata.x == 1u || CommandMetadata.x == 11u))
+    {
+        float Best = 3.402823e38f;
+        for (uint G = 0u; G < GroupCount; ++G)
+        {
+            FSlimeGroupSummary S = GroupSummaries[G];
+            if (S.CenterCount.w <= 0.f) continue;
+            float3 D = CommandPointRadius.xyz - clamp(CommandPointRadius.xyz, S.BoundsMin.xyz, S.BoundsMax.xyz);
+            if (dot(D, D) < Best) { Best = dot(D, D); Target = G; }
+        }
+        if (Best > CommandPointRadius.w * CommandPointRadius.w) Target = 0xffffffffu;
+    }
+    uint Positive = 0u, Negative = 0u, PositiveCore = 0u, NegativeCore = 0u;
+    uint LaunchCandidates = 0u;
+    uint PositiveMin = 0xffffffffu, NegativeMin = 0xffffffffu;
+    float3 N = SlimeSafeNormal(float3(CommandDirectionStrength.x, 0, CommandDirectionStrength.z));
+    if (dot(N, N) < .5f) N = float3(1, 0, 0);
+    float3 Point = CommandPointRadius.xyz;
+    // The nearest visible group's center gives high-tolerance hurtbox hits a material location.
+    if ((CommandMetadata.w & 1u) != 0u && Target < GroupCount) Point = GroupSummaries[Target].CenterCount.xyz;
+    for (uint J = 0u; J < ParticleCount; ++J)
+    {
+        FSlimeParticle P = InputParticles[J];
+        if (P.Metadata.x == Target && P.PositionBallistic.w <= 0.f && (P.Metadata.y & 1u) == 0u) ++LaunchCandidates;
+        float3 D = P.PositionBallistic.xyz - Point;
+        if (P.Metadata.x != Target || P.PositionBallistic.w > 0.f || dot(D, D) > CommandPointRadius.w * CommandPointRadius.w) continue;
+        if (dot(D, N) >= 0.f) { ++Positive; PositiveCore += P.Metadata.y & 1u; PositiveMin = min(PositiveMin, J); }
+        else { ++Negative; NegativeCore += P.Metadata.y & 1u; NegativeMin = min(NegativeMin, J); }
+    }
+    bool PositiveMain = PositiveCore != NegativeCore ? PositiveCore > NegativeCore : Positive >= Negative;
+    uint Main = PositiveMain ? PositiveMin : NegativeMin;
+    uint Detached = PositiveMain ? NegativeMin : PositiveMin;
+    uint Valid = (Target != 0xffffffffu && (CommandMetadata.x != 1u || (Positive >= 8u && Negative >= 8u))) ? 1u : 0u;
+    uint LaunchTake = min(LaunchCandidates, max(24u, uint(floor(float(LaunchCandidates) * saturate(CommandExtra.w) + .5f))));
+    if (CommandMetadata.z != 0u) LaunchTake = min(CommandMetadata.z, LaunchCandidates);
+    if (CommandMetadata.x == 4u && LaunchCandidates - LaunchTake < 60u) Valid = 0u;
+    OutCommandInfo[0] = uint4(Target, PositiveMain ? 1u : 0u, Main, Detached);
+    OutCommandInfo[1] = uint4(Valid, Positive, Negative, LaunchTake);
+    if (CommandMetadata.x == 1u && Valid != 0u && ControlledGroup[0] == Target) ControlledGroup[0] = Main;
+#elif SLIME_STAGE == 8
+    if (I >= ParticleCount) return;
+    FSlimeParticle P = InputParticles[I];
+    uint Kind = CommandMetadata.x;
+    uint4 Info = CommandInfo[0];
+    float3 Point = CommandPointRadius.xyz;
+    if ((CommandMetadata.w & 1u) != 0u && Info.x < GroupCount) Point = GroupSummaries[Info.x].CenterCount.xyz;
+    float3 Offset = P.PositionBallistic.xyz - Point;
+    float R2 = dot(Offset, Offset), Radius2 = CommandPointRadius.w * CommandPointRadius.w;
+    float3 Direction = SlimeSafeNormal(CommandDirectionStrength.xyz);
+    if (dot(Direction, Direction) < .5f) Direction = float3(1, 0, 0);
+    if (Kind == 11u)
+    {
+        // One persistent particle anchors the selection through connectivity changes.
+        // Hits on the main body follow its current controlled domain after a cut.
+        P.Metadata.y &= ~6u;
+        P.Metadata.w = 0u;
+        if (CommandInfo[1].x != 0u && I == Info.x)
+        {
+            P.Metadata.y |= 2u | (Info.x == ControlledGroup[0] ? 4u : 0u);
+            P.Metadata.w = CommandMetadata.z;
+        }
+    }
+    else if (Kind == 0u && R2 < Radius2)
+    {
+        float Response = (P.Metadata.y & 1u) != 0u ? CommandExtra.y : 1.f;
+        float3 Shear = SlimeSafeNormal(Offset - Direction * dot(Offset, Direction));
+        P.VelocityHitResponse.xyz += (Direction + Shear * CommandExtra.w + float3(0, CommandExtra.z, 0))
+            * (CommandDirectionStrength.w * (1.f - R2 / Radius2) * Response);
+        P.VelocityHitResponse.w = max(P.VelocityHitResponse.w, CommandExtra.x);
+    }
+    else if (Kind == 1u && CommandInfo[1].x != 0u && P.Metadata.x == Info.x && P.PositionBallistic.w <= 0.f)
+    {
+        float3 N = SlimeSafeNormal(float3(Direction.x, 0, Direction.z));
+        if (dot(N, N) < .5f) N = float3(1, 0, 0);
+        bool Positive = dot(Offset, N) >= 0.f;
+        bool MainSide = Positive == (Info.y != 0u);
+        // Whole blob changes group consistently, while displacement stays inside the authored cut radius.
+        P.Metadata.x = MainSide ? Info.z : Info.w;
+        if (!MainSide) P.Metadata.y &= ~1u;
+        if (R2 <= Radius2)
+        {
+            float Side = Positive ? 1.f : -1.f;
+            P.PositionBallistic.xyz += N * (Side * CommandExtra.y);
+            float Response = (P.Metadata.y & 1u) != 0u ? CommandExtra.w : 1.f;
+            P.VelocityHitResponse.xyz += N * (Side * CommandDirectionStrength.w * Response);
+            P.VelocityHitResponse.y += CommandExtra.z * Response;
+            P.VelocityHitResponse.w = max(P.VelocityHitResponse.w, CommandExtra.x);
+        }
+    }
+    else if (Kind == 2u) P.PositionBallistic.xyz += CommandPointRadius.xyz;
+    else if (Kind == 3u && (CommandMetadata.y == 0xffffffffu || P.Metadata.x == CommandMetadata.y)) P.Metadata.x = CommandMetadata.z;
+    else if (Kind == 4u && CommandInfo[1].x != 0u && (P.Metadata.y & 1u) == 0u && P.PositionBallistic.w <= 0.f && P.Metadata.x == Info.x)
+    {
+        // Rank the forward shell exactly, rather than selecting random indices.
+        float Score = dot(P.PositionBallistic.xyz, Direction);
+        uint Rank = 0u;
+        for (uint J = 0u; J < ParticleCount; ++J)
+        {
+            FSlimeParticle Other = InputParticles[J];
+            if ((Other.Metadata.y & 1u) != 0u || Other.PositionBallistic.w > 0.f || Other.Metadata.x != Info.x) continue;
+            float OtherScore = dot(Other.PositionBallistic.xyz, Direction);
+            if (OtherScore > Score || (OtherScore == Score && J < I)) ++Rank;
+        }
+        if (Rank < CommandInfo[1].w)
+        {
+            P.VelocityHitResponse.xyz = Direction * CommandDirectionStrength.w;
+            P.PositionBallistic.xyz += Direction * CommandExtra.y;
+            float3 Away = P.PositionBallistic.xyz - Point;
+            Away.y = max(Away.y, 0.f);
+            P.PositionBallistic.xyz += SlimeSafeNormal(Away) * CommandExtra.z;
+            P.PositionBallistic.w = CommandExtra.x;
+            P.Metadata.x = 0xffffffffu;
+        }
+    }
+    else if (Kind == 5u && IsControlled(P) && P.PositionBallistic.w <= 0.f && P.VelocityHitResponse.w <= 0.f)
+    {
+        float3 Radial = SlimeSafeNormal(float3(Offset.x, 0, Offset.z));
+        float HighBias = saturate(max(P.PositionBallistic.y - CommandExtra.x, 0.f) / max(CommandPointRadius.w, .1f));
+        float Scale = (P.Metadata.y & 1u) != 0u ? .15f : .55f;
+        P.VelocityHitResponse.xyz += Radial * (CommandDirectionStrength.w * HighBias * Scale);
+        P.VelocityHitResponse.xz *= .85f;
+        P.VelocityHitResponse.y = min(P.VelocityHitResponse.y, 0.f) * .2f - .35f * HighBias;
+    }
+    else if (Kind == 6u || Kind == 7u)
+    {
+        float Dist = length(Offset);
+        P.PositionBallistic.w = 0.f;
+        P.Metadata.x = ControlledGroup[0];
+        if (P.VelocityHitResponse.w <= 0.f)
+        {
+            if (Kind == 7u)
+            {
+                if ((P.Metadata.y & 1u) == 0u)
+                {
+                    if (Dist <= CommandPointRadius.w) P.VelocityHitResponse.xyz *= .3f;
+                    else
+                    {
+                        uint Packed = 0u;
+                        for (uint J = 0u; J < I; ++J)
+                        {
+                            FSlimeParticle Other = InputParticles[J];
+                            if ((Other.Metadata.y & 1u) == 0u && Other.VelocityHitResponse.w <= 0.f
+                                && length(Other.PositionBallistic.xyz - Point) > CommandPointRadius.w) ++Packed;
+                        }
+                        float Angle = float(Packed) * 2.399963f;
+                        float Rad = 2.f * frac(float(I) * .6180339887f);
+                        float YOff = CommandExtra.y * (.2f + .5f * frac(float(I) * .37f));
+                        P.PositionBallistic.xyz = float3(Point.x + cos(Angle) * Rad, CommandExtra.z + YOff, Point.z + sin(Angle) * Rad);
+                        P.VelocityHitResponse.xyz = CommandDirectionStrength.xyz * .3f;
+                    }
+                }
+            }
+            else
+            {
+                if ((P.Metadata.y & 1u) != 0u || Dist < CommandPointRadius.w)
+                    P.VelocityHitResponse.xyz = lerp(P.VelocityHitResponse.xyz, CommandDirectionStrength.xyz, .35f);
+                else
+                {
+                    float Speed = max(max(CommandDirectionStrength.w, 12.f), Dist / max(CommandExtra.x, .05f) * 1.15f);
+                    P.VelocityHitResponse.xyz = -Offset / max(Dist, 1.e-6f) * Speed + CommandDirectionStrength.xyz * .2f;
+                    P.PositionBallistic.xyz = lerp(P.PositionBallistic.xyz, Point, saturate(CommandExtra.w));
+                }
+            }
+        }
+    }
+    else if (Kind == 8u && P.PositionBallistic.w > 0.f && R2 <= Radius2)
+    {
+        P.PositionBallistic.w = 0.f;
+        P.Metadata.x = ControlledGroup[0];
+        uint Packed = 0u;
+        for (uint J = 0u; J < I; ++J)
+        {
+            FSlimeParticle Other = InputParticles[J];
+            float3 D = Other.PositionBallistic.xyz - Point;
+            if (Other.PositionBallistic.w > 0.f && dot(D, D) <= Radius2) ++Packed;
+        }
+        float Angle = float(Packed) * 2.399963f;
+        float Rad = 1.2f * frac(float(I) * .6180339887f);
+        float YOff = CommandExtra.x * (.15f + .55f * frac(float(I) * .37f));
+        P.PositionBallistic.xyz = float3(CommandExtra.z + cos(Angle) * Rad, CommandExtra.y + YOff, CommandExtra.w + sin(Angle) * Rad);
+        P.VelocityHitResponse.xyz = CommandDirectionStrength.xyz * .2f;
+    }
+    else if ((Kind == 9u || Kind == 10u) && IsControlled(P) && P.PositionBallistic.w <= 0.f && P.VelocityHitResponse.w <= 0.f)
+    {
+        if (Kind == 9u)
+        {
+            P.VelocityHitResponse.y = min(P.VelocityHitResponse.y, 0.f) * .35f;
+            float3 Radial = float3(Offset.x, 0, Offset.z);
+            float RadialLength = length(Radial);
+            if (RadialLength > .001f && RadialLength < CommandPointRadius.w)
+                P.VelocityHitResponse.xyz += Radial / RadialLength * (2.2f * ((P.Metadata.y & 1u) != 0u ? .2f : .7f));
+        }
+        else
+        {
+            P.VelocityHitResponse.y = clamp(P.VelocityHitResponse.y, -4.f, .8f);
+            P.VelocityHitResponse.xz *= .55f;
+        }
+    }
+    OutputParticles[I] = P;
+#elif SLIME_STAGE == 9
+    if (I >= ParticleCount) return;
+    bool Own = I < OwnParticleCount;
+    FSlimeParticle P;
+    if (Own) P = InputParticles[I];
+    else P = DonorParticles[I - OwnParticleCount];
+    P.PositionBallistic.xyz = P.PositionBallistic.xyz * (Own ? OwnScale : DonorScale) + (Own ? OwnOffset : DonorOffset);
+    // Fusion starts the same gathering phase as the CPU backend: released chunks
+    // become jelly again, while world position, momentum and hit response survive.
+    P.PositionBallistic.w = 0.f;
+    P.VelocityHitResponse.xyz *= Own ? OwnScale : DonorScale;
+    P.Metadata.y &= ~6u;
+    P.Metadata.w = 0u;
+    if (!Own)
+    {
+        P.Metadata.x = P.Metadata.x == 0xffffffffu ? DonorGroupOffset : P.Metadata.x + DonorGroupOffset;
+        P.Metadata.z += OwnParticleCount;
+    }
+    else if (P.Metadata.x == 0xffffffffu) P.Metadata.x = 0u;
+    OutputParticles[I] = P;
+#endif
+}

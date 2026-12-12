@@ -1,6 +1,8 @@
 #include "AI/AscendEnemyAIController.h"
+#include "Combat/Magic/AscendWaterMirage.h"
 
 #include "Character/Enemy/AscendEnemyCharacter.h"
+#include "Character/Enemy/AscendSlimeCharacter.h"
 #include "Character/Base/AscendCharacterBase.h"
 #include "Combat/AscendRangedProjectile.h"
 #include "Combat/AscendMeleeCombatComponent.h"
@@ -36,6 +38,8 @@ AAscendEnemyAIController::AAscendEnemyAIController()
 void AAscendEnemyAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+	// Update slime windup/launch decisions each frame for responsive hopping.
+	SetActorTickInterval(InPawn && InPawn->IsA<AAscendSlimeCharacter>() ? 0.f : .1f);
 	CombatTarget.Reset();
 	NextAttackTime = 0.0;
 
@@ -51,6 +55,7 @@ void AAscendEnemyAIController::OnUnPossess()
 {
 	StopMovement();
 	ClearFocus(EAIFocusPriority::Gameplay);
+	Lure.Reset();
 	CombatTarget.Reset();
 	Super::OnUnPossess();
 }
@@ -65,11 +70,16 @@ void AAscendEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIS
 
 	if (Stimulus.WasSuccessfullySensed() && IsValidCombatTarget(SensedPawn))
 	{
+		if (CombatTarget.Get() != SensedPawn && Cast<AAscendSlimeCharacter>(GetPawn()))
+		{
+			StopMovement();
+		}
 		CombatTarget = SensedPawn;
 		SetFocus(SensedPawn, EAIFocusPriority::Gameplay);
 	}
 	else if (CombatTarget.Get() == SensedPawn)
 	{
+		if (auto* Slime = Cast<AAscendSlimeCharacter>(GetPawn())) { Slime->CancelSlimeHop(); }
 		CombatTarget.Reset();
 		StopMovement();
 		ClearFocus(EAIFocusPriority::Gameplay);
@@ -89,34 +99,83 @@ bool AAscendEnemyAIController::IsValidCombatTarget(const AActor* Actor) const
 	return true;
 }
 
+void AAscendEnemyAIController::LureTo(AAscendWaterMirage* Mirage)
+{
+    if (Lure.Get() == Mirage) return;
+    StopMovement();
+    Lure = Mirage;
+    SetFocus(Mirage);
+}
+
+void AAscendEnemyAIController::ForgetMirage(AAscendWaterMirage* Mirage)
+{
+    if (Lure.Get(true) != Mirage) return;
+    Lure.Reset();
+    StopMovement();
+    if (IsValidCombatTarget(CombatTarget.Get())) SetFocus(CombatTarget.Get());
+    else ClearFocus(EAIFocusPriority::Gameplay);
+}
+
 void AAscendEnemyAIController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
 	AAscendEnemyCharacter* Enemy = Cast<AAscendEnemyCharacter>(GetPawn());
-	APawn* Target = CombatTarget.Get();
+	APawn* Target = Lure.IsValid() ? static_cast<APawn*>(Lure.Get()) : CombatTarget.Get();
+	if (Lure.IsValid() && GetFocusActor() != Target) SetFocus(Target);
 	if (!Enemy || Enemy->IsDead() || !IsValidCombatTarget(Target))
 	{
+		if (auto* Slime = Cast<AAscendSlimeCharacter>(GetPawn())) { Slime->CancelSlimeAttack(); }
 		StopMovement();
 		CombatTarget.Reset();
 		return;
 	}
 
-	if (Enemy->IsHitReacting()) { StopMovement(); return; }
+	if (Enemy->IsHitReacting()) { if (auto* Slime = Cast<AAscendSlimeCharacter>(GetPawn())) { Slime->CancelSlimeHop(); } StopMovement(); return; }
 	const float DistanceSquared = FVector::DistSquared2D(Enemy->GetActorLocation(), Target->GetActorLocation());
-	if (DistanceSquared > FMath::Square(Enemy->GetAwarenessRange() * 1.15f))
+	if (!Lure.IsValid() && DistanceSquared > FMath::Square(Enemy->GetAwarenessRange() * 1.15f))
 	{
+		if (auto* Slime = Cast<AAscendSlimeCharacter>(GetPawn())) { Slime->CancelSlimeHop(); }
 		CombatTarget.Reset();
 		StopMovement();
 		ClearFocus(EAIFocusPriority::Gameplay);
 		return;
 	}
 
-	if (Enemy->GetCombatStyle() == EAscendEnemyCombatStyle::Ranged)
+	if (auto* Slime = Cast<AAscendSlimeCharacter>(GetPawn()))
+	{
+		UpdateSlimeCombat(*Slime, *Target, DeltaSeconds);
+	}
+	else if (Enemy->GetCombatStyle() == EAscendEnemyCombatStyle::Ranged)
 	{
 		UpdateRangedCombat(*Enemy, *Target, DeltaSeconds);
 	}
 	else { UpdateMeleeCombat(*Enemy, *Target, DeltaSeconds); }
+}
+
+void AAscendEnemyAIController::UpdateSlimeCombat(AAscendSlimeCharacter& Enemy, APawn& Target, float DeltaSeconds)
+{
+	if (Enemy.IsStaggered() || Enemy.IsSlimeAttacking() || (Enemy.MeleeCombat && Enemy.MeleeCombat->IsAttackMovementLocked()))
+	{
+		Enemy.CancelSlimeHop();
+		return;
+	}
+	if (GetMoveStatus() != EPathFollowingStatus::Idle) { StopMovement(); }
+	if (Enemy.IsSlimeHopAirborne() || Enemy.GetCharacterMovement()->IsFalling()) { return; }
+	const FVector Offset = Target.GetActorLocation() - Enemy.GetActorLocation();
+	const FVector Direction = Offset.GetSafeNormal2D();
+	Enemy.SetActorRotation(FMath::RInterpTo(Enemy.GetActorRotation(), Direction.Rotation(), DeltaSeconds, 10.f));
+	if (Offset.Size2D() > Enemy.GetMeleeAttackRange())
+	{
+		Enemy.UpdateSlimeHop(&Target);
+		return;
+	}
+	Enemy.CancelSlimeHop();
+	Enemy.GetCharacterMovement()->StopMovementImmediately();
+	if (FMath::Abs(Offset.Z) < 120.f && LineOfSightTo(&Target) && FVector::DotProduct(Enemy.GetActorForwardVector(), Direction) > .8f)
+	{
+		Enemy.StartSlimeAttack(&Target);
+	}
 }
 
 void AAscendEnemyAIController::UpdateMeleeCombat(AAscendEnemyCharacter& Enemy, APawn& Target, float DeltaSeconds)

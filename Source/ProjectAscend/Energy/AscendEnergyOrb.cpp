@@ -48,7 +48,7 @@ bool AAscendEnergyOrb::UsesNiagaraVisual() const
 	return OrbFX != nullptr && OrbFX->GetAsset() != nullptr;
 }
 
-void AAscendEnergyOrb::InitializeOrb(float InEnergy, const UAscendEnergyProfile* Profile)
+void AAscendEnergyOrb::InitializeOrb(float InEnergy, const UAscendEnergyProfile* Profile, int32 SpawnCountOverride)
 {
 	Energy = FMath::Max(InEnergy, 0.f);
 	const float OrbRadius = Profile ? FMath::Max(Profile->OrbRadius, 1.f) : 18.f;
@@ -83,7 +83,7 @@ void AAscendEnergyOrb::InitializeOrb(float InEnergy, const UAscendEnergyProfile*
 		OrbFX->SetAsset(SystemAsset);
 		// Write before activation so the first spawn burst uses the DA count. Match the exposed
 		// type: Niagara user parameters can be authored as either an integer or a float.
-		const int32 SpawnCount = Profile ? FMath::Max(Profile->OrbsPerKill, 0) : 1;
+		const int32 SpawnCount = SpawnCountOverride >= 0 ? SpawnCountOverride : (Profile ? FMath::Max(Profile->OrbsPerKill, 0) : 1);
 		const FName SpawnCountName(TEXT("User.spawncount"));
 		if (SystemAsset->GetExposedParameters().IndexOf(FNiagaraVariable(
 			FNiagaraTypeDefinition::GetFloatDef(), SpawnCountName)) != INDEX_NONE)

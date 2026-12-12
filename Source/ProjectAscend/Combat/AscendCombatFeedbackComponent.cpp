@@ -4,6 +4,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 
 static TAutoConsoleVariable<int32> CVarFeedbackDebug(TEXT("ascend.Feedback.Debug"), 0, TEXT("Log camera shake and gamepad rumble impulses."));
 
@@ -92,7 +94,79 @@ void UAscendCombatFeedbackComponent::PlayDamageTaken(const FVector& WorldDirecti
 
 void UAscendCombatFeedbackComponent::PlayDeath()
 {
+	StopLocalHitStop();
+	StopSustainedContact();
 	PlayImpulse(Death, FVector::ZeroVector, 1.f, TEXT("Death"));
+}
+
+void UAscendCombatFeedbackComponent::SetSustainedContact(bool bContact, const FAscendFeedbackImpulse& Settings)
+{
+	APlayerController* Controller = GetImpulseController();
+	if (!bContact || !Controller) { StopSustainedContact(); return; }
+	if (SustainedController.Get() != Controller) { StopSustainedContact(); }
+	SustainedController = Controller;
+	if (CameraShakeScale > 0.f && Controller->PlayerCameraManager)
+	{
+		if (!SustainedShake.IsValid())
+		{
+			SustainedShake = Cast<UAscendCombatCameraShake>(Controller->PlayerCameraManager->StartCameraShake(UAscendSustainedCombatCameraShake::StaticClass()));
+		}
+		if (auto* Shake = SustainedShake.Get())
+		{
+			if (auto* Pattern = Shake->GetImpulsePattern())
+			{
+				Pattern->bSustained = true;
+				Pattern->LocationAmplitude = Settings.ShakeLocationAmplitude * CameraShakeScale;
+				Pattern->RotationAmplitude = Settings.ShakeRotationAmplitude * CameraShakeScale;
+				Pattern->Frequency = Settings.ShakeFrequency;
+			}
+		}
+	}
+	else if (SustainedShake.IsValid() && Controller->PlayerCameraManager)
+	{ Controller->PlayerCameraManager->StopCameraShake(SustainedShake.Get(), true); SustainedShake.Reset(); }
+	const float Intensity = FMath::Clamp(Settings.RumbleIntensity * RumbleScale, 0.f, 1.f);
+	if (Intensity > 0.f)
+	{
+		SustainedRumbleHandle = Controller->PlayDynamicForceFeedback(Intensity, -1.f,
+			Settings.bRumbleLeftLarge, Settings.bRumbleLeftSmall, Settings.bRumbleRightLarge, Settings.bRumbleRightSmall,
+			SustainedRumbleHandle ? EDynamicForceFeedbackAction::Update : EDynamicForceFeedbackAction::Start, SustainedRumbleHandle);
+	}
+	else if (SustainedRumbleHandle)
+	{ Controller->PlayDynamicForceFeedback(0,0,false,false,false,false,EDynamicForceFeedbackAction::Stop,SustainedRumbleHandle); SustainedRumbleHandle=0; }
+}
+
+void UAscendCombatFeedbackComponent::StopSustainedContact()
+{
+	if (auto* Controller = SustainedController.Get())
+	{
+		if (Controller->PlayerCameraManager && SustainedShake.IsValid()) { Controller->PlayerCameraManager->StopCameraShake(SustainedShake.Get(),true); }
+		if (SustainedRumbleHandle) { Controller->PlayDynamicForceFeedback(0,0,false,false,false,false,EDynamicForceFeedbackAction::Stop,SustainedRumbleHandle); }
+	}
+	SustainedShake.Reset(); SustainedRumbleHandle=0; SustainedController.Reset();
+}
+
+void UAscendCombatFeedbackComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	StopLocalHitStop();
+	StopSustainedContact();
+	Super::EndPlay(Reason);
+}
+
+void UAscendCombatFeedbackComponent::PlayLocalHitStop(float Seconds)
+{
+    if (!GetWorld() || !GetOwner() || !FMath::IsFinite(Seconds) || Seconds <= 0.f) { return; }
+    if (!bHitStopActive) { PreviousHitStopDilation = GetOwner()->CustomTimeDilation; bHitStopActive = true; }
+    GetOwner()->CustomTimeDilation = PreviousHitStopDilation * .05f;
+    const float Remaining = GetWorld()->GetTimerManager().GetTimerRemaining(HitStopTimer);
+    GetWorld()->GetTimerManager().SetTimer(HitStopTimer,this,&ThisClass::StopLocalHitStop,FMath::Max(Remaining,FMath::Clamp(Seconds,.001f,.1f)),false);
+}
+
+void UAscendCombatFeedbackComponent::StopLocalHitStop()
+{
+    if (GetWorld()) { GetWorld()->GetTimerManager().ClearTimer(HitStopTimer); }
+    if (bHitStopActive && GetOwner() && FMath::IsNearlyEqual(GetOwner()->CustomTimeDilation,PreviousHitStopDilation*.05f))
+        GetOwner()->CustomTimeDilation = PreviousHitStopDilation;
+    bHitStopActive = false;
 }
 
 void UAscendCombatFeedbackComponent::PlayImpulse(const FAscendFeedbackImpulse& Impulse, const FVector& WorldDirection, float Scale, FName Kind)
@@ -100,6 +174,7 @@ void UAscendCombatFeedbackComponent::PlayImpulse(const FAscendFeedbackImpulse& I
 	if (Scale <= 0.f) { return; }
 	APlayerController* Controller = GetImpulseController();
 	if (!Controller) { return; }
+	ActiveImpulseKind = Kind;
 	PlayShake(Controller, Impulse, WorldDirection, Scale);
 	PlayRumble(Controller, Impulse, Scale);
 	++PlayedImpulseCount;
@@ -109,6 +184,17 @@ void UAscendCombatFeedbackComponent::PlayImpulse(const FAscendFeedbackImpulse& I
 			*GetOwner()->GetName(), PlayedImpulseCount, *Kind.ToString(), Impulse.ShakeDuration, Impulse.ShakeLocationAmplitude,
 			Impulse.RumbleIntensity, Impulse.RumbleDuration, Scale);
 	}
+}
+
+void UAscendCombatFeedbackComponent::StopImpulse(FName Kind)
+{
+	if (ActiveImpulseKind != Kind) { return; }
+	if (APlayerController* Controller = GetImpulseController())
+	{
+		if (Controller->PlayerCameraManager && ActiveShake.IsValid()) { Controller->PlayerCameraManager->StopCameraShake(ActiveShake.Get(), true); }
+		if (ActiveRumbleHandle) { Controller->PlayDynamicForceFeedback(0,0,false,false,false,false,EDynamicForceFeedbackAction::Stop,ActiveRumbleHandle); }
+	}
+	ActiveRumbleHandle=0; ActiveShake.Reset(); ActiveImpulseKind=NAME_None;
 }
 
 void UAscendCombatFeedbackComponent::PlayShake(APlayerController* Controller, const FAscendFeedbackImpulse& Impulse,

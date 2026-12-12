@@ -1,0 +1,128 @@
+model = "gpt-6-astra"
+model_reasoning_effort = "medium"
+service_tier = "priority"
+
+
+
+
+
+
+
+
+
+
+notify = [ "C:\\Users\\asus\\AppData\\Local\\OpenAI\\Codex\\runtimes\\cua_node\\bfa21d187eb00b05\\bin\\node_modules\\@oai\\sky\\bin\\windows\\codex-computer-use.exe", "turn-ended" ]
+
+[marketplaces.openai-bundled]
+source_type = "local"
+source = '\\?\C:\Users\asus\.codex\.tmp\bundled-marketplaces\openai-bundled'
+
+[marketplaces.openai-primary-runtime]
+source_type = "local"
+source = '\\?\C:\Users\asus\.cache\codex-runtimes\codex-primary-runtime\plugins\openai-primary-runtime'
+
+[plugins."browser@openai-bundled"]
+enabled = true
+
+[plugins."visualize@openai-bundled"]
+enabled = true
+
+[plugins."documents@openai-primary-runtime"]
+enabled = true
+
+[plugins."pdf@openai-primary-runtime"]
+enabled = true
+
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = true
+
+[plugins."presentations@openai-primary-runtime"]
+enabled = true
+
+[plugins."template-creator@openai-primary-runtime"]
+enabled = true
+
+[plugins."codex-app-tools@openai-bundled"]
+enabled = true
+
+[plugins."unified-computer-use@openai-bundled"]
+enabled = true
+
+[plugins."computer-use@openai-bundled"]
+enabled = true
+
+[features]
+js_repl = false
+
+[mcp_servers.node_repl]
+args = []
+command = 'C:\Users\asus\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node_repl.exe'
+env_vars = ["BROWSER_USE_ACCESS_EXECUTOR_ID", "BROWSER_USE_ACCESS_PIPE_PATH", "BROWSER_USE_ACCESS_VERIFYING_IDENTITY", "CODEX_WINDOWS_REGISTERED_CORE"]
+startup_timeout_sec = 120
+
+[mcp_servers.node_repl.env]
+NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS = "1000"
+NODE_REPL_NODE_MODULE_DIRS = 'C:\Users\asus\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node_modules'
+NODE_REPL_NODE_PATH = 'C:\Users\asus\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node.exe'
+NODE_REPL_TRUSTED_CODE_PATHS = 'C:\Users\asus\.codex;C:\Users\asus\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node_modules'
+CODEX_HOME = 'C:\Users\asus\.codex'
+BROWSER_USE_AVAILABLE_BACKENDS = "chrome,iab,mcpapps"
+BROWSER_USE_TINYSKY_ENABLED = "1"
+NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = ""
+NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME = ""
+BROWSER_USE_CODEX_APP_BUILD_FLAVOR = "prod"
+BROWSER_USE_CODEX_APP_VERSION = "26.1111.21308"
+NODE_REPL_TRUSTED_SERVICES = '{"browser":"C:/Users/asus/.codex/plugins/cache/openai-bundled/browser/26.1111.21308/scripts/browser-service.mjs","sky":"@oai/sky/service"}'
+SKY_CUA_NATIVE_PIPE = "1"
+SKY_CUA_NATIVE_PIPE_DIRECTORY = '\\.\pipe\codex-computer-use-e6e88050-a117-4270-8b22-00d3bc345978'
+CODEX_CLI_PATH = 'C:\Users\asus\AppData\Local\OpenAI\Codex\bin\c38161ad8494f88c\codex.exe'
+NODE_REPL_UNTRUSTED_ENV_ALLOWLIST = "CODEX_WINDOWS_REGISTERED_CORE"
+NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE = ""
+
+[shell_environment_policy.set]
+NODE_REPL_TRUSTED_BROWSER_CLIENT_SHA256S = "e7f98a8ce324234ed7f3be8fa39ba54b26e2e8fc79feed2470dcd0871af4a5b3"
+
+[desktop]
+followUpQueueMode = "steer"
+external-agent-import-sync-item-types = "all"
+external-agent-import-sync-enabled = true
+conversationDetailMode = "STEPS_COMMANDS"
+ambient-suggestions-enabled = true
+appearanceTheme = "dark"
+agent-usage-reset-enabled = false
+show-context-window-usage = true
+
+[desktop.appearanceDarkChromeTheme]
+accent = "#3a83f7"
+accentSource = "chatgpt"
+contrast = 60
+ink = "#ffffff"
+opaqueWindows = false
+surface = "#0b0b0b"
+
+[desktop.appearanceDarkChromeTheme.fonts]
+
+[desktop.appearanceDarkChromeTheme.semanticColors]
+diffAdded = "#40c977"
+diffRemoved = "#fa423e"
+skill = "#ad7bf9"
+
+[windows]
+sandbox = "elevated"
+
+[projects.'c:\users\asus\documents\codex\2026-09-11\new-chat']
+trust_level = "trusted"
+
+[projects.'d:\jojoengine']
+trust_level = "trusted"
+
+[projects.'d:\jojoengine\projectascend']
+trust_level = "trusted"
+
+[projects.'d:\jojoengine\fluidninjalive']
+trust_level = "trusted"
+
+[mcp_servers.rea]
+command = "C:\\Users\\asus\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe"
+args = [ "C:\\Users\\asus\\.local\\share\\rea\\node_modules\\rea-agents\\scripts\\rea.mjs", "mcp" ]
+startup_timeout_sec = 30

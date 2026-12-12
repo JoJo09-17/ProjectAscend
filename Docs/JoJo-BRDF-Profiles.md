@@ -1,6 +1,6 @@
 # JoJo legacy Toon BRDF: profiles and antialiasing
 
-Uses Default Lit with Substrate disabled. Outlines, screen-space patterns and
+Uses Default Lit and shared-profile Two Sided Foliage with Substrate disabled. Outlines, screen-space patterns and
 postprocess effects remain outside this implementation.
 
 ## Authoring
@@ -26,6 +26,41 @@ size, with a value of 0 disabling these details. Dynamic material instances can
 change these scalar parameters; no custom Roughness/Metallic encoding is needed.
 Existing SRS materials using packed physical inputs require explicit conversion.
 
+### Two Sided Foliage (2026-09-27)
+
+Legacy Two Sided Foliage automatically uses **Profile 1** (library array entry 0).
+Existing foliage materials need no new input or asset conversion. The profile
+schema and saved profile values are unchanged. `Subsurface Color` and `Opacity`
+retain all four original GBuffer CustomData channels; they are never decoded as
+a profile index, detail scale or normal footprint. Masked cutouts remain separate.
+
+Foliage shares toon reflected diffuse, roughness-aware direct highlights, artistic
+rim, VSM terminator correction, indirect-light and reflection controls. Direct
+backlighting keeps UE's wrapped transmission/scattering lobe and subsurface tint.
+For Lumen backface diffuse GI, incoming light is styled before subsurface tint is
+applied, so changing the leaf color cannot select a different profile.
+
+Without an extra GBuffer channel, foliage uses detail scale 1 and a conservative
+normal-footprint fallback of 0.02, not Default Lit's stored per-pixel footprint.
+There is no per-foliage-material profile/PBR toggle in this shared-profile version.
+Other shading models, Default Lit Profile 0, and Substrate foliage are not opted in.
+
+`Scripts/SetupToonFoliage.py` creates missing `M_ToonFoliage` / `MI_ToonFoliage`
+examples under `/Game/Materials/Toon` without replacing existing assets. Controls
+are BaseColor, SubsurfaceColor, Roughness, Specular, Opacity and OpacityMask.
+`Scripts/VerifyToonFoliage.py` tests front roughness 0/0.8, backlighting with/without
+subsurface color, reversed triangle winding and a zero opacity mask using transient
+actors/MIDs, with the same cleanup safeguards as the roughness capture harness.
+
+Validation status (2026-09-27): independent BRDF/environment pixel and compute
+compilation and surface-routing checks passed. The full ProjectAscendEditor
+engine/project build succeeded and the editor reopened successfully. The foliage
+example material and instance were compiled and saved; the existing Profile 1
+values were not modified. The transient six-case capture completed and restored
+its actors, camera and selection without saving the level. However, the viewport
+moved during capture, so the later images are not valid visual evidence. Complete
+front/back lighting, roughness and opacity-mask visual verification remains pending.
+
 ## Features
 
 - Binary diffuse with independent light/shadow tints, threshold and softness.
@@ -40,7 +75,14 @@ Existing SRS materials using packed physical inputs require explicit conversion.
   light leaks or offset grazing-angle contact shadows; keep the lowest useful value.
 - Optional CurveFloat responses sampled into a texture atlas, with an integral
   channel to filter hard ramp steps. Curves use normalized coordinates and values.
-- Independent highlight tint, intensity, size, softness and dark-side visibility.
+- Authored highlight tint, intensity, size, softness and dark-side visibility.
+  Material Roughness now attenuates its peak by `(1 - saturate(Roughness))^2`:
+  0 retains the polished glint; 0.5 gives 25%; 0.8 gives 4%; 1 removes only this
+  direct artistic highlight. From roughness 0.15 to 0.75 the hard/flat-topped
+  response blends into a smooth center-to-edge lobe, including profiles using
+  a hard HighlightRamp. Existing profile properties and saved values are unchanged.
+  Rough materials favor subdued matte shading, while polished metal keeps its
+  authored glint. This is an art-directed response, not a physical GGX energy model.
 - Independent artistic rim emitted once in the opaque/masked base pass, rather
   than added once per light. This is an unshadowed stylized emissive contribution.
 - Metal shadow tint/strength/edge, inner/outer bend and separate highlights.
@@ -54,8 +96,9 @@ Threshold AA does not increase VSM resolution or smooth geometry silhouettes.
 The separate VSM terminator correction is a bounded receiver-bias workaround,
 not mesh subdivision and not a universal cure for arbitrary low-poly meshes.
 Nanite normal-map derivatives, stereo and all engine permutations are not certified.
-Material Roughness remains unchanged in the GBuffer and direct-light path. The
-environment path can now use a separate, profile-controlled roughness floor.
+Material Roughness is not rewritten in the GBuffer. Direct artistic highlights
+use it to become weaker and softer on rough surfaces. The environment path uses
+a separate, profile-controlled roughness floor.
 
 ## Environment reflections and indirect light
 
@@ -162,3 +205,43 @@ These checks validate the current scene, not moving-camera temporal stability,
 every HDR lighting range, alternate platforms or all reflection permutations.
 The default metal floor is deliberately strong; reduce it to retain more environment
 structure. No GPU timing/performance certification was performed.
+
+### Roughness-aware highlight revision 2026-09-21
+
+No profile schema, profile values, material assets, diffuse bands, indirect-light
+settings or environment-reflection settings were changed for this revision.
+`ShadingModels.ush` passes the existing GBuffer roughness to the direct highlight
+helper. Profile 0 still returns the original PBR path before this helper is called.
+The new lobe is derivative-free and retains the authored F0 color, shadow gates,
+zero-size opt-out and degenerate-half-vector protection.
+
+Standalone DXC pixel/compute compilation passed. A scalar numerical model checked
+422,100 input combinations for finite, bounded masks; this is a math check, not GPU
+validation. `Scripts/VerifyToonRoughness.py` supplies a transient plane/sphere visual
+test across dielectric roughness 0/0.5/0.8/1 and gold 0/0.8, with camera/selection
+restoration and no asset saves. In-editor visual validation is recorded separately
+after a successful full project build; standalone compilation does not certify it.
+
+Editor validation completed on 2026-09-21 after a successful Development Editor
+incremental build and restart (D3D12/SM6, Substrate disabled). All six final captures
+were generated between 22:43:37 and 22:44:17 local time in
+`Saved/Screenshots/WindowsEditor/ToonRoughness_*.png` and visually reviewed:
+
+- Dielectric roughness 0 retains the polished glint; 0.5/0.8/1 progressively suppress
+  the direct highlight, with no conspicuous hard disc on the tested rough plane.
+- Gold roughness 0 retains a strong gold-tinted glint; 0.8 gives a much weaker,
+  softer highlight on the same plane/sphere without losing the gold base color.
+- Profile readback was unchanged. Cleanup completed at 22:44:21; temporary actors
+  were removed, camera and selection restored, and dirty map packages were empty
+  both before and after. No test assets or levels were saved.
+
+The initial capture attempts timed out because UE pauses viewport rendering while
+in the background. The harness now temporarily disables background CPU throttling
+in memory and restores its original value during cleanup. Final readback confirmed
+capture inactive, background throttling restored to true, and no dirty maps.
+Use the six final captures, not images from the earlier timed-out attempts.
+
+This validates the roughness response in this test scene/Profile 1, not a finished
+painted art direction, moving-camera stability, every profile or other platforms.
+The final run reported no shader compilation or capture errors; earlier capture
+timeout/Python helper errors remain in the log for traceability.

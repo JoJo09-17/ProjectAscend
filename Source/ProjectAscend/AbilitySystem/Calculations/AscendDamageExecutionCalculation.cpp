@@ -1,7 +1,10 @@
 #include "AbilitySystem/Calculations/AscendDamageExecutionCalculation.h"
 
+#include "Character/Base/AscendCharacterBase.h"
 #include "AbilitySystem/Attributes/AscendAttributeSet.h"
 #include "GameplayEffectExtension.h"
+#include "AbilitySystemComponent.h"
+#include "Combat/Elements/AscendElementComponent.h"
 #include "AscendGameplayTags.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(AscendDamageExecutionCalculation)
@@ -52,7 +55,12 @@ void UAscendDamageExecutionCalculation::Execute_Implementation(
 	const float DamageMultiplier = FMath::Max(
 		Spec.GetSetByCallerMagnitude(AscendGameplayTags::SetByCaller_DamageMultiplier, false, 1.0f),
 		0.0f);
-	const float FinalDamage = (SourceDamage * DamageMultiplier) + BonusDamage;
+	const UAbilitySystemComponent* SourceASC = ExecutionParams.GetSourceAbilitySystemComponent();
+	const AActor* SourceAvatar = SourceASC ? SourceASC->GetAvatarActor() : nullptr;
+	const auto* Elements = SourceAvatar ? SourceAvatar->FindComponentByClass<UAscendElementComponent>() : nullptr;
+	const auto* SourceHero = Cast<AAscendCharacterBase>(ExecutionParams.GetSourceAbilitySystemComponent()->GetAvatarActor());
+	const float FinalDamage = (SourceHero ? SourceHero->ExpeditionDamageScale : 1.f) * ((SourceDamage * DamageMultiplier) + BonusDamage)
+		* (Elements ? Elements->GetAttackMultiplier() : 1.f);
 	if (FinalDamage <= 0.0f)
 	{
 		return;

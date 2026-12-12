@@ -5,7 +5,8 @@ import unreal
 library = unreal.AscendMeleeEditorLibrary
 assets = unreal.EditorAssetLibrary
 profile = unreal.load_asset('/Game/Combat/Melee/Profiles/DA_Archer_Manny')
-montages = list(profile.get_editor_property('ranged_light_montages'))
+stages = list(profile.ranged_light_stages)
+montages = [s.montage for s in stages] or list(profile.get_editor_property('ranged_light_montages'))
 assert len(montages) == 4
 source_sequence = unreal.load_asset('/Game/Combat/Ranged/Manny/Manny_Archer_AS_Combo_Attack_05_03_Seq')
 source_montage = unreal.load_asset('/Game/Combat/Ranged/Montages/AM_Manny_Archer_Combo_05_03')
@@ -22,9 +23,17 @@ montage = unreal.load_asset(montage_path) if assets.does_asset_exist(montage_pat
 if not montage:
     montage = assets.duplicate_asset(source_montage.get_path_name().split('.')[0], montage_path)
 assert montage and library.replace_montage_sequence(montage, sequence)
+timing = library.get_ranged_timing(source_montage)
+release_times = [11 / 60, .30, .45]
+current = list(library.get_ranged_release_times(montage))
+if len(current) != 3 or any(abs(a-b) > .0001 for a,b in zip(current, release_times)):
+    blend_out = montage.get_editor_property('blend_out')
+    blend_time = montage.get_editor_property('blend_in').get_editor_property('blend_time')
+    assert library.set_ranged_combo_timing(montage, release_times, timing.y, timing.z, blend_time)
+    montage.set_editor_property('blend_out', blend_out)
 assert assets.save_loaded_asset(montage, False)
 assert abs(montage.get_play_length()-source_montage.get_play_length()) < .0001
-assert (library.get_ranged_timing(montage)-library.get_ranged_timing(source_montage)).length() < .0001
+assert abs(library.get_ranged_timing(montage).y - timing.y) < .0001
 assert library.get_montage_slot(montage) == library.get_montage_slot(source_montage)
 assert sequence.get_editor_property('enable_root_motion')
 
@@ -62,6 +71,12 @@ finally:
 before=[m.get_path_name() for m in montages]
 montages[2]=montage
 profile.set_editor_property('ranged_light_montages',montages)
+if stages:
+    stages[2].set_editor_property('montage',montage)
+    volley = stages[2].bezier_volley
+    volley.enabled = True
+    stages[2].bezier_volley = volley
+    profile.set_editor_property('ranged_light_stages',stages)
 assert assets.save_loaded_asset(profile,False)
 saved=Path(unreal.Paths.project_saved_dir())
 baseline_path=saved/'ArcherStatesSetup.json'

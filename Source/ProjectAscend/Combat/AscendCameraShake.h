@@ -16,6 +16,8 @@ class PROJECTASCEND_API UAscendCameraShakePattern : public UCameraShakePattern
 public:
 	/** How long the impulse lasts, in seconds. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake|Timing", meta=(ClampMin="0.01")) float Duration = 0.2f;
+	/** Sustained contact keeps a continuous noise phase until explicitly stopped. */
+	bool bSustained = false;
 	/** Manager blend-out. The impulse also fades to zero on its own. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shake|Timing", meta=(ClampMin="0")) float BlendOutTime = 0.08f;
 	/** Noise offset in cm, applied in camera-local space. */
@@ -56,4 +58,11 @@ public:
 
 	/** The configured impulse pattern, or null when the shake was created without one. */
 	UFUNCTION(BlueprintPure, Category="Shake") UAscendCameraShakePattern* GetImpulsePattern() const;
+};
+
+/** A separate class keeps contact feedback independent of normal impact impulses. */
+UCLASS()
+class PROJECTASCEND_API UAscendSustainedCombatCameraShake : public UAscendCombatCameraShake
+{
+	GENERATED_BODY()
 };

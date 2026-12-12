@@ -66,7 +66,7 @@ void UFluidNinjaCppComponent::AdvanceEditorPreview(float DeltaTime, double Time,
     StepSimulation(DeltaTime);
     // Editor worlds do not run the game's latent action scheduler.
     GetWorld()->GetLatentActionManager().RemoveActionsForObject(this);
-    if (SimulationMode != EFluidNinjaSimulationMode::SideViewWater) ApplyDelayedSimulationSpeed(0);
+    if (!UsesWaterSolver()) ApplyDelayedSimulationSpeed(0);
     if (NiagaraBasedPainter) NiagaraBasedPainter->AdvanceSimulation(1, DeltaTime);
 }
 
@@ -236,30 +236,34 @@ public:
         if (bBusy) return;
         TGuardValue<bool> Guard(bBusy, true);
         if (bSuspendSave || bSuspendPIE || GEditor->PlayWorld) { Clear(); return; }
-        UWorld* World = GEditor->GetEditorWorldContext().World();
-        if (!World || World->WorldType != EWorldType::Editor) { Clear(); return; }
         if (bRebuild) { Clear(); bRebuild = false; }
-        // A stopped/non-realtime viewport does not keep consuming GPU time.
-        bool bRealtime = false;
-        for (FLevelEditorViewportClient* View : GEditor->GetLevelViewportClients())
-            if (View && View->GetWorld() == World && View->IsRealtime()) { bRealtime = true; break; }
+        // Blueprint component viewports have their own EditorPreview world.
+        // Only worlds with an active realtime viewport may drive a preview.
+        TSet<UWorld*> RealtimeWorlds;
+        for (FEditorViewportClient* View : GEditor->GetAllViewportClients())
+            if (View && View->IsRealtime())
+                if (UWorld* World = View->GetWorld(); World &&
+                    (World->WorldType == EWorldType::Editor || World->WorldType == EWorldType::EditorPreview))
+                    RealtimeWorlds.Add(World);
         for (auto It = Previews.CreateIterator(); It; ++It)
         {
             UFluidNinjaCppComponent* Source = It.Key().Get();
-            if (!Source || !Source->IsRegistered() || Source->GetWorld() != World || !Source->bEnableEditorPreview || Source->DisableComponent || !bRealtime || Source->ResolveTraceMesh() != It.Value().Mesh.Get())
+            if (!Source || !Source->IsRegistered() || !RealtimeWorlds.Contains(Source->GetWorld()) || !Source->bEnableEditorPreview || Source->DisableComponent || Source->ResolveTraceMesh() != It.Value().Mesh.Get())
             {
                 Remove(It.Key(), It.Value()); It.RemoveCurrent();
             }
         }
-        if (!bRealtime) return;
         TArray<UFluidNinjaCppComponent*> Sources;
-        for (TActorIterator<AActor> It(World); It; ++It)
+        for (UWorld* World : RealtimeWorlds)
         {
-            if (It->HasAnyFlags(RF_Transient)) continue;
-            TInlineComponentArray<UFluidNinjaCppComponent*> Components(*It);
-            for (UFluidNinjaCppComponent* Component : Components)
-                if (Component->IsRegistered() && !Component->IsTemplate() && Component->bEnableEditorPreview && !Component->DisableComponent)
-                    Sources.Add(Component);
+            for (TActorIterator<AActor> It(World); It; ++It)
+            {
+                if (It->IsTemplate() || (World->WorldType != EWorldType::EditorPreview && It->HasAnyFlags(RF_Transient))) continue;
+                TInlineComponentArray<UFluidNinjaCppComponent*> Components(*It);
+                for (UFluidNinjaCppComponent* Component : Components)
+                    if (Component->IsRegistered() && !Component->IsTemplate() && Component->bEnableEditorPreview && !Component->DisableComponent)
+                        Sources.Add(Component);
+            }
         }
         for (UFluidNinjaCppComponent* Source : Sources)
         {

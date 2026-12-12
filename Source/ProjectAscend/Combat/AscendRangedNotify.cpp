@@ -8,7 +8,7 @@ void UAscendRangedNotify::BranchingPointNotify(FBranchingPointNotifyPayload& Pay
 {
 	AAscendCharacterBase* Character = Payload.SkelMeshComponent ? Cast<AAscendCharacterBase>(Payload.SkelMeshComponent->GetOwner()) : nullptr;
 	if (!Character || !Character->IsActiveRangedMontageInstance(Payload.MontageInstanceID)) { return; }
-	if (Event == EAscendRangedEvent::Release) { Character->ReleaseRangedShot(Payload.SequenceAsset); }
+	if (Event == EAscendRangedEvent::Release) { Character->ReleaseRangedShot(Payload.SequenceAsset, ShotIndex); }
 	else { Character->SetRangedComboWindow(Payload.SequenceAsset, Event == EAscendRangedEvent::ComboOpen); }
 }
 
@@ -16,6 +16,6 @@ void UAscendRangedNotify::Notify(USkeletalMeshComponent* Mesh, UAnimSequenceBase
 {
 	AAscendCharacterBase* Character = Mesh ? Cast<AAscendCharacterBase>(Mesh->GetOwner()) : nullptr;
 	if (!Character) { return; }
-	if (Event == EAscendRangedEvent::Release) { Character->ReleaseRangedShot(Animation); }
+	if (Event == EAscendRangedEvent::Release) { Character->ReleaseRangedShot(Animation, ShotIndex); }
 	else { Character->SetRangedComboWindow(Animation, Event == EAscendRangedEvent::ComboOpen); }
 }

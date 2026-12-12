@@ -1,8 +1,11 @@
 #include "AscendAttributeSet.h"
+#include "Roguelike/AscendBuildComponent.h"
+#include "Combat/Elements/AscendElementComponent.h"
 
 #include "Character/Base/AscendCharacterBase.h"
 #include "Character/Enemy/AscendEnemyCharacter.h"
 #include "Combat/AscendCombatFeedbackComponent.h"
+#include "UI/AscendDamageNumberSubsystem.h"
 #include "GameplayEffectExtension.h"
 #include "AscendGameplayTags.h"
 
@@ -179,10 +182,14 @@ void UAscendAttributeSet::SetAttributeClamped(const FGameplayAttribute& Attribut
 
 void UAscendAttributeSet::HandleIncomingDamageAttribute(const FAscendAttributeSetExecutionData& ExecutionData)
 {
-	const float LocalDamageDone = GetIncomingDamage();
+	const AActor* TargetAvatar = ExecutionData.TargetActor.Get();
+	const auto* Elements = TargetAvatar ? TargetAvatar->FindComponentByClass<UAscendElementComponent>() : nullptr;
+	float LocalDamageDone = GetIncomingDamage() * (1.f - (Elements ? Elements->GetDefenseReduction() : 0.f));
 	SetIncomingDamage(0.0f);
+    if (TargetAvatar && FMath::IsFinite(LocalDamageDone) && LocalDamageDone > 0.f)
+        if (auto* Build = TargetAvatar->FindComponentByClass<UAscendBuildComponent>()) { LocalDamageDone = Build->AbsorbIncomingDamage(LocalDamageDone); }
 
-	if (LocalDamageDone <= 0.0f)
+	if (!FMath::IsFinite(LocalDamageDone) || LocalDamageDone <= 0.0f)
 	{
 		return;
 	}
@@ -190,6 +197,8 @@ void UAscendAttributeSet::HandleIncomingDamageAttribute(const FAscendAttributeSe
 	const float PreviousHealth = GetHealth();
 	const float NewHealth = PreviousHealth - LocalDamageDone;
 	SetHealth(FMath::Clamp(NewHealth, 0.0f, GetMaxHealth()));
+	// Publish the committed health loss before death can move or destroy the victim.
+	UAscendDamageNumberSubsystem::NotifyHealthLoss(ExecutionData, PreviousHealth - GetHealth());
 	HandleZeroHealthReached(ExecutionData, PreviousHealth);
 	if (PreviousHealth > GetHealth())
 	{

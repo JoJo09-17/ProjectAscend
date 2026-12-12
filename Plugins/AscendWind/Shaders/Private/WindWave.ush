@@ -1,0 +1,23 @@
+// FWindMotor must be declared by the including shader. Static Wave lanes:
+// AxisX.w / AxisY.w = wavelengths; AxisZ.w = absolute world phase;
+// ShapeAndFalloff.w = detail weight; DirectionStrength.w = response (1/s).
+float3 AscendSmoothTriangle(float3 Phase)
+{
+    float3 T = abs(frac(Phase + .5) * 2 - 1);
+    return T * T * (3 - 2 * T);
+}
+float3 AscendWaveVelocity(FWindMotor M, float3 P)
+{
+    // World anchoring avoids a phase jump when the simulation volume follows a pawn.
+    float3 Q = float3(dot(P, M.AxisX.xyz), dot(P, M.AxisY.xyz), dot(P, M.AxisZ.xyz));
+    float Coarse = AscendSmoothTriangle(Q / max(M.AxisX.w, 50) - M.AxisZ.w).x;
+    // Match MF_GrassWindUltra: its detail wave travels on all three axes,
+    // and the sum drives RotateAboutAxis (turns), not a positive push mask.
+    float3 DetailPosition = float3(-Q.y, Q.x, Q.z);
+    float Detail = length(AscendSmoothTriangle(DetailPosition / max(M.AxisY.w, 50) - M.AxisZ.w));
+    float Weight = max(M.ShapeAndFalloff.w, 0);
+    float Angle = (Coarse + Weight * Detail) * 6.28318530718;
+    float S, C;
+    sincos(Angle, S, C);
+    return -M.DirectionStrength.xyz * S + M.AxisZ.xyz * length(M.DirectionStrength.xyz) * (C - 1);
+}

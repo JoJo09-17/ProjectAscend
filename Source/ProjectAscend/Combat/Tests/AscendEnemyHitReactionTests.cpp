@@ -175,6 +175,8 @@ bool FAscendEnemyHitReactionTest::RunTest(const FString&)
   TestNotNull(TEXT("Hit reaction material is authored"),HitMaterial);
   if (HitMaterial && Enemy->MaterialController)
   {
+   // Earlier damage in this test has already played the authored hit material.
+   Enemy->ClearHitReactionMaterial();
    // Baseline capture forces the private MIDs to exist, so the comparison below is between
    // the same MID before and after the hit instead of against a not-yet-created one.
    TArray<TPair<UMaterialInstanceDynamic*,FLinearColor>> BaselineColours;

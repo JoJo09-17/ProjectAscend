@@ -13,6 +13,7 @@ void FFluidNinjaWaterGrid::Initialize(int32 X, int32 Y, float DomainWidth, FVect
     Mass.Init(0, Count); Solid.Init(0, Count); Pressure.Init(0, Count); NextPressure.Init(0, Count);
     U.Init(0, (Width + 1) * Height); V.Init(0, Width * (Height + 1));
     NextU = U; NextV = V; NextMass = Mass; Outgoing = Mass; Incoming = Mass;
+    Markers.Reset(); ReferenceMass.Init(0, Count);
     Transfers.Reset(); Transfers.Reserve(2 * Count);
     auto Inside = [](FVector2D P, FVector4 R) { return P.X >= R.X && P.Y >= R.Y && P.X < R.Z && P.Y < R.W; };
     for (int32 J = 0; J < Height; ++J) for (int32 I = 0; I < Width; ++I)
@@ -53,29 +54,7 @@ void FFluidNinjaWaterGrid::Step(float Dt, float Gravity, float Damping, int32 It
         NextV[K] = FMath::Clamp((Sample(V, Width, Height + 1, I - Vx * Rate, J - V[K] * Rate) + Gravity * Dt) * Decay, -MaxSpeed, MaxSpeed);
     }
     Swap(U, NextU); Swap(V, NextV);
-    // Pressure is zero in air; solid faces use zero normal velocity (Neumann).
-    for (int32 K = 0; K < Pressure.Num(); ++K) Pressure[K] = 0;
-    for (int32 Pass = 0; Pass < FMath::Clamp(Iterations, 1, 100); ++Pass)
-    {
-        for (int32 J = 0; J < Height; ++J) for (int32 I = 0; I < Width; ++I)
-        {
-            const int32 K = J * Width + I;
-            if (!Wet(I, J)) { NextPressure[K] = 0; continue; }
-            float Sum = 0; int32 Count = 0;
-            auto Add = [&](int32 X, int32 Y) { if (!IsSolid(X, Y)) { ++Count; if (Wet(X, Y)) Sum += Pressure[Y * Width + X]; } };
-            Add(I - 1, J); Add(I + 1, J); Add(I, J - 1); Add(I, J + 1);
-            const float Div = U[J * (Width + 1) + I + 1] - U[J * (Width + 1) + I] + V[(J + 1) * Width + I] - V[J * Width + I];
-            NextPressure[K] = Count ? (Sum - Div / Rate) / Count : 0;
-        }
-        Swap(Pressure, NextPressure);
-    }
-    for (int32 J = 0; J < Height; ++J) for (int32 I = 1; I < Width; ++I)
-        if (!IsSolid(I - 1, J) && !IsSolid(I, J))
-            U[J * (Width + 1) + I] = FMath::Clamp(U[J * (Width + 1) + I] - Rate * (Pressure[J * Width + I] - Pressure[J * Width + I - 1]), -MaxSpeed, MaxSpeed);
-    for (int32 J = 1; J < Height; ++J) for (int32 I = 0; I < Width; ++I)
-        if (!IsSolid(I, J - 1) && !IsSolid(I, J))
-            V[J * Width + I] = FMath::Clamp(V[J * Width + I] - Rate * (Pressure[J * Width + I] - Pressure[(J - 1) * Width + I]), -MaxSpeed, MaxSpeed);
-
+    Project(Rate, MaxSpeed, Iterations);
     // Each face transfer is applied with exactly equal loss/gain. Limit donors
     // and receivers, rather than clamping away excess mass after transport.
     Transfers.Reset(); Outgoing.Init(0, Mass.Num()); Incoming.Init(0, Mass.Num());
@@ -129,3 +108,31 @@ void FFluidNinjaWaterGrid::Inject(FVector2D UV, float RadiusUV, float FillDelta,
 }
 
 double FFluidNinjaWaterGrid::TotalMass() const { double Total = 0; for (float M : Mass) Total += M; return Total; }
+
+void FFluidNinjaWaterGrid::Project(float Rate, float MaxSpeed, int32 Iterations)
+{
+    auto Wet = [&](int32 I, int32 J) { return !IsSolid(I, J) && Mass[J * Width + I] > 0.001f; };
+    // Pressure is zero in air; solid faces use zero normal velocity (Neumann).
+    for (int32 K = 0; K < Pressure.Num(); ++K) Pressure[K] = 0;
+    for (int32 Pass = 0; Pass < FMath::Clamp(Iterations, 1, 100); ++Pass)
+    {
+        for (int32 J = 0; J < Height; ++J) for (int32 I = 0; I < Width; ++I)
+        {
+            const int32 K = J * Width + I;
+            if (!Wet(I, J)) { NextPressure[K] = 0; continue; }
+            float Sum = 0; int32 Count = 0;
+            auto Add = [&](int32 X, int32 Y) { if (!IsSolid(X, Y)) { ++Count; if (Wet(X, Y)) Sum += Pressure[Y * Width + X]; } };
+            Add(I - 1, J); Add(I + 1, J); Add(I, J - 1); Add(I, J + 1);
+            const float Div = U[J * (Width + 1) + I + 1] - U[J * (Width + 1) + I] + V[(J + 1) * Width + I] - V[J * Width + I];
+            NextPressure[K] = Count ? (Sum - Div / Rate) / Count : 0;
+        }
+        Swap(Pressure, NextPressure);
+    }
+    for (int32 J = 0; J < Height; ++J) for (int32 I = 1; I < Width; ++I)
+        if (!IsSolid(I - 1, J) && !IsSolid(I, J))
+            U[J * (Width + 1) + I] = FMath::Clamp(U[J * (Width + 1) + I] - Rate * (Pressure[J * Width + I] - Pressure[J * Width + I - 1]), -MaxSpeed, MaxSpeed);
+    for (int32 J = 1; J < Height; ++J) for (int32 I = 0; I < Width; ++I)
+        if (!IsSolid(I, J - 1) && !IsSolid(I, J))
+            V[J * Width + I] = FMath::Clamp(V[J * Width + I] - Rate * (Pressure[J * Width + I] - Pressure[(J - 1) * Width + I]), -MaxSpeed, MaxSpeed);
+
+}

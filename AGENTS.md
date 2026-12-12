@@ -12,4 +12,8 @@
 - 3C 改动需验证快速连按、提前输入、窗口内输入、停止输入和闪避取消。代码测试通过后仍需实机确认手感；未实机验证时如实说明。
 - 资源配置优先通过 DA 和 Notify 管理，方便独立调节各段动画；不要把手感参数散落硬编码。
 - 用户已授权：关闭编辑器遇到保存提示时，全部保存再关闭。禁止强制结束含未保存工作的编辑器。
+- 历史上下文：本仓库此前的开发由 Codex 完成，会话归档在 `Docs/CodexImport/`。接手某个系统前先读 `Docs/CodexImport/context-digest.md`（工作流现状、关键决策、未完成与风险），需要原始需求或细节时查 `Docs/CodexImport/notes/` 与 `session-index.md`。归档中的「静态检查通过」不等于实机验证，引用结论时按归档标注的可信度区分。
 - 编译模块前优先运行 `python Scripts/SaveAndCloseEditor.py`，通过仅本机的 Unreal Python API 保存全部，确认没有脏资产后正常关闭；编译完成重新拉起项目编辑器。不重复索要已获得的保存/关闭授权。`--probe` 可验证连接，首次启动需等 Python 插件完成初始化。
+
+- 战斗技能和特效交付时，在 DevelopmentMap 启动 PIE，用角色实际攻击地图中的 BP_Dummy，录制并附上能看清施放、命中和后续效果的 GIF。隔离平台测试、网页模拟和静态截图仅作补充。
+- 技能实录 GIF 放在 Docs/Media/DevelopmentMap，并在 Docs/WaterActiveSkills.html 对应技能登记实录路径。技能名称旁始终保留机制示意 GIF。特效状态为「专属已接入」或「已验收」时，在特效状态列额外插入 PIE 实录 GIF。两个 GIF 各自独立放大。

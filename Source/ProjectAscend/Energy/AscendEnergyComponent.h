@@ -36,6 +36,8 @@ public:
 
 	/** Spawns one pickup at the owner, settled on the floor. Returns its logical orb count, or 0 on failure. */
 	UFUNCTION(BlueprintCallable, Category="Energy") int32 DropEnergy();
+	/** One threshold reward, with the same DA visuals and absorption as a normal drop. */
+	UFUNCTION(BlueprintCallable, Category="Energy") bool DropSingleEnergyOrb();
 	/**
 	 * Drops orbs in front of the owner for inspection, bypassing the death path.
 	 *
@@ -63,6 +65,7 @@ public:
 	/** Resolves the profile, falling back to the project default asset so bare test actors work. */
 	const UAscendEnergyProfile* ResolveProfile() const;
 private:
+	int32 SpawnEnergyPickup(int32 OrbCount);
 	bool bAbsorbing = false;
 	int32 AbsorbedOrbCount = 0;
 	/** Cached default asset lookup for the case where no blueprint wired a profile. */

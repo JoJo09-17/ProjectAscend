@@ -13,6 +13,8 @@
 #include "NiagaraCommon.h"
 #include "NiagaraConstants.h"
 #include "NiagaraEditorUtilities.h"
+#include "NiagaraDataInterfaceParticleRead.h"
+#include "NiagaraDataInterfaceCamera.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraGraph.h"
 #include "NiagaraNodeFunctionCall.h"
@@ -20,6 +22,7 @@
 #include "NiagaraNodeWithDynamicPins.h"
 #include "NiagaraNodeOutput.h"
 #include "NiagaraRendererProperties.h"
+#include "NiagaraMeshRendererProperties.h"
 #include "NiagaraScript.h"
 #include "NiagaraScriptSource.h"
 #include "NiagaraSpriteRendererProperties.h"
@@ -28,6 +31,129 @@
 #include "ViewModels/Stack/NiagaraStackGraphUtilities.h"
 
 #define LOCTEXT_NAMESPACE "AscendEnergyEditorLibrary"
+
+namespace
+{
+    bool EncodeArrowCanvasParticles(UNiagaraSystem& System, FName TrailEmitter)
+    {
+        auto* Handle = System.GetEmitterHandles().FindByPredicate([&](const auto& H) { return H.GetName() == TrailEmitter; });
+        if (!Handle) return false;
+        auto* Source = Cast<UNiagaraScriptSource>(Handle->GetEmitterData()->GraphSource);
+        auto* Module = LoadObject<UNiagaraScript>(nullptr, TEXT("/Game/FluidNinjaLive/Core/Niagara/Modules/Set2DVelocityColor.Set2DVelocityColor"));
+        if (!Source || !Source->NodeGraph || !Module) return false;
+        for (const UEdGraphNode* Node : Source->NodeGraph->Nodes)
+            if (const auto* Call = Cast<UNiagaraNodeFunctionCall>(Node); Call && Call->FunctionScript == Module) return true;
+        UNiagaraNodeOutput* Output = nullptr;
+        for (UEdGraphNode* Node : Source->NodeGraph->Nodes)
+            if (auto* Candidate = Cast<UNiagaraNodeOutput>(Node); Candidate && Candidate->GetUsage() == ENiagaraScriptUsage::ParticleUpdateScript)
+            {
+                Output = Candidate;
+                break;
+            }
+        auto* Call = Output ? FNiagaraStackGraphUtilities::AddScriptModuleToStack(Module, *Output) : nullptr;
+        if (!Call) return false;
+        const auto Camera = FNiagaraParameterHandle::CreateModuleParameterHandle(TEXT("Camera Query"));
+        const auto Alias = FNiagaraParameterHandle::CreateAliasedModuleParameterHandle(Camera, Call);
+        auto& Pin = FNiagaraStackGraphUtilities::GetOrCreateStackFunctionInputOverridePin(*Call, Alias,
+            FNiagaraTypeDefinition(UNiagaraDataInterfaceCamera::StaticClass()), FGuid(), FGuid());
+        UNiagaraDataInterface* DI = nullptr;
+        FNiagaraStackGraphUtilities::SetDataInterfaceValueForFunctionInput(Pin, UNiagaraDataInterfaceCamera::StaticClass(),
+            TEXT("Camera Query"), DI);
+        Call->PostEditChange();
+        System.RequestCompile(true);
+        System.WaitForCompilationComplete();
+        System.MarkPackageDirty();
+        return DI != nullptr;
+    }
+}
+bool UAscendEnergyEditorLibrary::ConfigureBlastStepTrail(UNiagaraSystem* Copy)
+{
+    if (!Copy || Copy->GetName() != TEXT("NS_Archer_BlastStep_Retreat") || Copy->GetEmitterHandles().Num() != 3) return false;
+    Copy->Modify();
+    {
+        TSet<FGuid> Heads;
+        for (const auto& H : Copy->GetEmitterHandles())
+            for (auto* Renderer : H.GetEmitterData()->GetRenderers())
+                if (Renderer && Renderer->IsA<UNiagaraMeshRendererProperties>()) Heads.Add(H.GetId());
+        if (Heads.Num() != 1) return false;
+        Copy->RemoveEmitterHandlesById(Heads);
+    }
+    Copy->RequestCompile(false);
+    Copy->WaitForCompilationComplete();
+    Copy->MarkPackageDirty();
+    return true;
+}
+
+bool UAscendEnergyEditorLibrary::ConfigureArrowCanvasEmitters(UNiagaraSystem* ImpactCopy, UNiagaraSystem* FlightSystem, FName TrailEmitter)
+{
+    if (!ImpactCopy || !FlightSystem || ImpactCopy == FlightSystem) return false;
+    const FName BurstName(TEXT("HiddenParticlesUsedAsNinjaInput"));
+    const auto& Handles = ImpactCopy->GetEmitterHandles();
+    const auto* Burst = Handles.FindByPredicate([&](const auto& H) { return H.GetName() == BurstName; });
+    const auto* Writer = Handles.FindByPredicate([](const auto& H) { return H.GetName() == TEXT("NE_ParticleCaptureBasic"); });
+    const auto* Trail = FlightSystem->GetEmitterHandles().FindByPredicate([&](const auto& H) { return H.GetName() == TrailEmitter; });
+    if (Writer && !Burst && Trail) return EncodeArrowCanvasParticles(*ImpactCopy, TrailEmitter);
+    if (Handles.Num() != 2 || !Burst || !Writer || !Trail || Trail->GetEmitterData()->bLocalSpace) return false;
+    const FGuid BurstId = Burst->GetId();
+    TArray<UObject*> Objects;
+    GetObjectsWithOuter(Writer->GetInstance().Emitter, Objects, true);
+    int32 Readers = 0;
+    for (UObject* Object : Objects)
+    {
+        auto* Reader = Cast<UNiagaraDataInterfaceParticleRead>(Object);
+        if (Reader && Reader->EmitterBinding.EmitterName == BurstName)
+        {
+            Reader->Modify();
+            Reader->EmitterBinding.EmitterName = TrailEmitter;
+            ++Readers;
+        }
+    }
+    if (!Readers) return false;
+    ImpactCopy->Modify();
+    FlightSystem->GetExposedParameters().CopyParametersTo(ImpactCopy->GetExposedParameters(), true);
+    ImpactCopy->RemoveEmitterHandlesById({BurstId});
+    for (const auto& Handle : FlightSystem->GetEmitterHandles())
+    {
+        const FGuid Id = FNiagaraEditorUtilities::AddEmitterToSystem(*ImpactCopy,
+            *Handle.GetInstance().Emitter, Handle.GetInstance().Version);
+        auto* Copy = ImpactCopy->GetEmitterHandles().FindByPredicate([&](const auto& H) { return H.GetId() == Id; });
+        if (!Copy) return false;
+        Copy->GetEmitterData()->RemoveParent();
+        Copy->SetName(Handle.GetName(), *ImpactCopy);
+        if (Handle.GetName() == TrailEmitter) Copy->GetEmitterData()->SimTarget = ENiagaraSimTarget::GPUComputeSim;
+    }
+    return EncodeArrowCanvasParticles(*ImpactCopy, TrailEmitter);
+}
+
+int32 UAscendEnergyEditorLibrary::UseComponentOriginForMeshLocation(UNiagaraSystem* System)
+{
+	if (!System) return 0;
+	int32 Matched = 0;
+	for (FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+	{
+		FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+		auto* Source = Data ? Cast<UNiagaraScriptSource>(Data->GraphSource) : nullptr;
+		if (!Source || !Source->NodeGraph) continue;
+		for (UEdGraphNode* Node : Source->NodeGraph->Nodes)
+		{
+			auto* Call = Cast<UNiagaraNodeFunctionCall>(Node);
+			if (!Call || !Call->FunctionScript) continue;
+			const FName ScriptName = Call->FunctionScript->GetFName();
+			if (ScriptName != TEXT("SkeletalMeshLocation") && ScriptName != TEXT("StaticMeshLocation")) continue;
+			// Initialize Particle already uses the Niagara component's origin. Sampling the
+			// character mesh here overwrites it even when the component is attached to a weapon.
+			FNiagaraStackGraphUtilities::SetModuleIsEnabled(*Call, false);
+			++Matched;
+		}
+	}
+	if (Matched)
+	{
+		System->RequestCompile(false);
+		System->WaitForCompilationComplete();
+		System->MarkPackageDirty();
+	}
+	return Matched;
+}
 
 namespace
 {
@@ -309,7 +435,13 @@ bool UAscendEnergyEditorLibrary::ConfigureProjectileCanvasCapture(UNiagaraSystem
 	// Invalid particles are sent well outside the grid, never clamped to its centre or border.
 	FindFProperty<FStrProperty>(Projection->GetClass(), TEXT("CustomHlsl"))->SetPropertyValue_InContainer(Projection, TEXT(
 		"WorldParticle = mul(float4(ParticleWorld, 1.0), SourceLocalToWorld).xyz;\n"
-		"float3 Ray = WorldParticle - CameraWorld;\n"
+        "if (dot(CanvasNormal,CanvasNormal) < 0.5) {\n"
+        " float4 Clip = mul(float4(WorldParticle,1),WorldToCanvas);\n"
+        " float2 Screen = Clip.xy / max(Clip.w, 1e-6) * float2(0.5,-0.5) + 0.5;\n"
+        " WorldPosition = WorldParticle;\n"
+        " UV = Enabled > 0.5 && Clip.w > 0 && Clip.z >= 0 && Clip.z <= Clip.w && all(Screen >= 0) && all(Screen < 1) ? Screen : float2(-10000,-10000);\n"
+        "} else {\n"
+        "float3 Ray = WorldParticle - CameraWorld;\n"
 		"float Denom = dot(Ray, CanvasNormal);\n"
 		"float T = dot(CanvasOrigin - CameraWorld, CanvasNormal) / (abs(Denom) > 0.00001 ? Denom : 1.0);\n"
 		"WorldPosition = CameraWorld + Ray * T;\n"
@@ -318,7 +450,7 @@ bool UAscendEnergyEditorLibrary::ConfigureProjectileCanvasCapture(UNiagaraSystem
         "float InvHeight = length(float3(WorldToCanvas[0][1], WorldToCanvas[1][1], WorldToCanvas[2][1]));\n"
         "float MaxDepth = 0.5 / max(min(InvWidth, InvHeight), 0.000001);\n"
         "bool Valid = Enabled > 0.5 && abs(dot(WorldParticle - CanvasOrigin, CanvasNormal)) <= MaxDepth && abs(Denom) > 0.00001 && T > 0.0 && all(Unit >= 0.0) && all(Unit <= 1.0);\n"
-		"UV = Valid ? Unit : float2(-10000.0, -10000.0);\n"));
+		"UV = Valid ? Unit : float2(-10000.0, -10000.0); }\n"));
 	Projection->MarkNodeRequiresSynchronization(TEXT("Player canvas projection"), true);
 	for (UEdGraphNode* Node : Graph->Nodes)
 	{
@@ -1838,6 +1970,69 @@ bool UAscendEnergyEditorLibrary::HasNiagaraUserParameter(UNiagaraSystem* System,
 		}
 	}
 	return false;
+}
+
+bool UAscendEnergyEditorLibrary::ConfigureBlastRing(UNiagaraSystem* Copy, int32 Count, float Radius, float Tube, float Strength, float Lifetime)
+{
+    if (!Copy || Copy->GetName() != TEXT("NS_Archer_BlastStep_Ring") || Count < 1 || Tube <= 0 || Radius <= Tube || Lifetime <= 0) return false;
+    Copy->Modify();
+    // Keep the vortex's GPU source and its matching particle reader as a pair.
+    TSet<FGuid> Unused;
+    for (const auto& H : Copy->GetEmitterHandles())
+        if (H.GetName() != TEXT("NE_ParticleCaptureBasic") && H.GetName() != TEXT("Fountain001")) Unused.Add(H.GetId());
+    if (Unused.Num()) Copy->RemoveEmitterHandlesById(Unused);
+    auto* Handle = Copy->GetEmitterHandles().FindByPredicate([](const auto& H){ return H.GetName() == TEXT("Fountain001"); });
+    if (!Handle || Copy->GetEmitterHandles().Num() != 2) return false;
+    auto* Data = Handle->GetEmitterData();
+    auto* Source = Cast<UNiagaraScriptSource>(Data->GraphSource);
+    if (!Source || !Source->NodeGraph) return false;
+    Data->bLocalSpace = false;
+    auto& Graph = *Source->NodeGraph;
+    Graph.Modify();
+    auto* Output = FindOutputNode(Graph, ENiagaraScriptUsage::EmitterUpdateScript, Data->EmitterUpdateScriptProps.Script->GetUsageId());
+    if (!Output) return false;
+    TMap<FString, UNiagaraNodeFunctionCall*> Calls;
+    for (UEdGraphNode* Node : Graph.Nodes)
+        if (auto* Call = Cast<UNiagaraNodeFunctionCall>(Node)) Calls.Add(Call->GetFunctionName(), Call);
+    auto* Shape = Calls.FindRef(TEXT("ShapeLocation"));
+    auto* Force = Calls.FindRef(TEXT("PointForce"));
+    auto* Init = Calls.FindRef(TEXT("InitializeParticle"));
+    if (!Shape || !Force || !Init || !Calls.Contains(TEXT("Set2DVelocityColor"))) return false;
+    auto* Primitive = Shape->FindPin(TEXT("Shape Primitive"));
+    if (!Primitive) return false;
+    Primitive->DefaultValue = TEXT("NewEnumerator3"); // ENiagara_LocationShapes: Torus
+    for (const auto& Pair : Calls)
+        if (Pair.Key == TEXT("SpawnRate") || Pair.Key == TEXT("VortexForce") ||
+            Pair.Key.StartsWith(TEXT("CurlNoiseForce")) || Pair.Key == TEXT("NM_ApplyWindField"))
+            FNiagaraStackGraphUtilities::SetModuleIsEnabled(*Pair.Value, false);
+    FNiagaraStackGraphUtilities::SetModuleIsEnabled(*Shape, true);
+    FNiagaraStackGraphUtilities::SetModuleIsEnabled(*Force, true);
+    auto* Burst = Calls.FindRef(TEXT("SpawnBurst_Instantaneous"));
+    if (!Burst) Burst = AddModule(*Output, TEXT("/Niagara/Modules/Emitter/SpawnBurst_Instantaneous.SpawnBurst_Instantaneous"));
+    if (!Burst) return false;
+    // The original vortex loops. Never inject a second, smaller ring on a later loop.
+    auto* Limit = Burst->FindPin(TEXT("UseLoopCountLimit"));
+    auto* State = Calls.FindRef(TEXT("EmitterState"));
+    if (!Limit || !State) return false;
+    Limit->DefaultValue = TEXT("true");
+    const FString Name = Handle->GetInstance().Emitter->GetUniqueEmitterName();
+    auto& Spawn = *Data->SpawnScriptProps.Script;
+    auto& Update = *Data->UpdateScriptProps.Script;
+    auto Float = FNiagaraTypeDefinition::GetFloatDef();
+    SetModuleInput(Name, *Data->EmitterUpdateScriptProps.Script, *Burst, TEXT("Spawn Count"), FNiagaraTypeDefinition::GetIntDef(), Count);
+    SetModuleInput(Name, *Data->EmitterUpdateScriptProps.Script, *Burst, TEXT("Loop Count Limit"), FNiagaraTypeDefinition::GetIntDef(), 1);
+    SetModuleInput(Name, *Data->EmitterUpdateScriptProps.Script, *State, TEXT("Loop Duration"), Float, 2.f);
+    SetModuleInput(Name, Spawn, *Shape, TEXT("Large Radius"), Float, Radius);
+    SetModuleInput(Name, Spawn, *Shape, TEXT("Handle Radius"), Float, Tube);
+    SetModuleInput(Name, Spawn, *Init, TEXT("Lifetime"), Float, Lifetime);
+    SetModuleInput(Name, Update, *Force, TEXT("Force Strength"), Float, Strength);
+    SetModuleInput(Name, Update, *Force, TEXT("Force Falloff Distance"), Float, 900.f);
+    if (auto* Drag = Calls.FindRef(TEXT("Drag"))) SetModuleInput(Name, Update, *Drag, TEXT("Drag"), Float, 2.f);
+    Graph.NotifyGraphChanged();
+    Copy->RequestCompile(true);
+    Copy->WaitForCompilationComplete();
+    Copy->MarkPackageDirty();
+    return true;
 }
 
 #undef LOCTEXT_NAMESPACE

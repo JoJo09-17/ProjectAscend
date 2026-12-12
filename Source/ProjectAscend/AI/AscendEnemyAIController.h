@@ -20,6 +20,8 @@ class PROJECTASCEND_API AAscendEnemyAIController : public AAIController
 
 public:
 	AAscendEnemyAIController();
+    void LureTo(class AAscendWaterMirage* Mirage);
+    void ForgetMirage(class AAscendWaterMirage* Mirage);
 	virtual void Tick(float DeltaSeconds) override;
 
 protected:
@@ -32,6 +34,7 @@ private:
 
 	void UpdateRangedCombat(AAscendEnemyCharacter& Enemy, APawn& Target, float DeltaSeconds);
 	void UpdateMeleeCombat(AAscendEnemyCharacter& Enemy, APawn& Target, float DeltaSeconds);
+	void UpdateSlimeCombat(class AAscendSlimeCharacter& Enemy, APawn& Target, float DeltaSeconds);
 	bool MoveInDirection(AAscendEnemyCharacter& Enemy, const FVector& Direction);
 	void FireProjectile(AAscendEnemyCharacter& Enemy, APawn& Target);
 	bool IsValidCombatTarget(const AActor* Actor) const;
@@ -42,6 +45,7 @@ private:
 	UPROPERTY()
 	TObjectPtr<UAISenseConfig_Sight> SightConfig;
 
+    TWeakObjectPtr<class AAscendWaterMirage> Lure;
 	TWeakObjectPtr<APawn> CombatTarget;
 	double NextAttackTime = 0.0;
 };

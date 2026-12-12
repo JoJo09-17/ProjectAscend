@@ -1,0 +1,37 @@
+#ifndef SLIME_RECONSTRUCTION_COMMON
+#define SLIME_RECONSTRUCTION_COMMON
+
+// Include after declaring HashCapacity and HashSlots/CandidateKeys/HashToBlock.
+uint SlimeReconstructionHash(int3 Key)
+{
+	uint3 K = asuint(Key);
+	uint H = K.x * 73856093u ^ K.y * 19349663u ^ K.z * 83492791u;
+	H ^= H >> 16;
+	H *= 0x7feb352du;
+	return H ^ (H >> 15);
+}
+
+int SlimeLookupSurfaceBlock(int3 Key)
+{
+	uint Slot = SlimeReconstructionHash(Key) & (HashCapacity - 1u);
+	[loop] for (uint Probe = 0; Probe < HashCapacity; ++Probe)
+	{
+		uint Candidate = HashSlots[Slot];
+		if (Candidate == 0xffffffffu) return -1;
+		if (all(CandidateKeys[Candidate].xyz == Key)) return int(HashToBlock[Slot]);
+		Slot = (Slot + 1u) & (HashCapacity - 1u);
+	}
+	return -1;
+}
+
+uint SlimeCellLocalIndex(int3 Coord)
+{
+	int3 Local = Coord & 3;
+	return uint(Local.x + 4 * (Local.y + 4 * Local.z));
+}
+
+int3 SlimeCellLocalCoord(uint Index)
+{
+	return int3(Index & 3u, (Index >> 2u) & 3u, (Index >> 4u) & 3u);
+}
+#endif

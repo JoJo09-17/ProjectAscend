@@ -45,6 +45,19 @@ void AAscendMonsterSpawner::BeginPlay()
 	}
 }
 
+void AAscendMonsterSpawner::ConfigureEncounter(const TArray<FAscendMonsterSpawnEntry>& Entries, int32 Seed, bool bAutoSpawn)
+{
+	if (bHasSpawned || GetAliveMonsterCount() > 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[MonsterSpawner] Cannot reconfigure an existing encounter: %s"), *GetName());
+		return;
+	}
+	SpawnEntries = Entries;
+	RandomSeed = Seed;
+	bSpawnOnBeginPlay = bAutoSpawn;
+	bSpawnOnlyOnce = true;
+}
+
 void AAscendMonsterSpawner::SpawnConfiguredMonsters()
 {
 	if (!HasAuthority() || (bSpawnOnlyOnce && bHasSpawned))
@@ -52,7 +65,6 @@ void AAscendMonsterSpawner::SpawnConfiguredMonsters()
 		return;
 	}
 
-	bHasSpawned = true;
 	SpawnedMonsters.RemoveAll([](const AAscendEnemyCharacter* Monster) { return !IsValid(Monster); });
 
 	const int32 EffectiveSeed = RandomSeed != 0 ? RandomSeed : static_cast<int32>(GetTypeHash(GetPathName()));
@@ -106,6 +118,9 @@ void AAscendMonsterSpawner::SpawnConfiguredMonsters()
 		}
 	}
 
+	// A not-yet-built dynamic NavMesh may reject every placement. Keep zero-spawn
+	// attempts retryable; once any monster exists, never duplicate a partial encounter.
+	bHasSpawned = SpawnedMonsters.Num() > 0;
 	UE_LOG(LogTemp, Display, TEXT("[MonsterSpawner] %s spawned %d monsters."), *GetName(), GetAliveMonsterCount());
 }
 
@@ -141,6 +156,10 @@ bool AAscendMonsterSpawner::FindSpawnLocation(
 			if (GetWorld()->LineTraceSingleByChannel(FloorHit, TraceStart, TraceEnd, ECC_WorldStatic))
 			{
 				Candidate = FloorHit.ImpactPoint;
+			}
+			else
+			{
+				continue;
 			}
 		}
 

@@ -85,14 +85,32 @@ public:
 
 	/** Plays one impulse; every public entry point funnels through here. */
 	void PlayImpulse(const FAscendFeedbackImpulse& Impulse, const FVector& WorldDirection, float Scale, FName Kind = NAME_None);
+	/** Stops only the named source if it still owns the latest impulse. */
+	void StopImpulse(FName Kind);
+	/** Continuous contact owns separate handles and never restarts the camera noise phase. */
+	void SetSustainedContact(bool bContact, const FAscendFeedbackImpulse& Settings);
+	void StopSustainedContact();
+	/** Brief local impact pause, restored by world time and explicitly cancelled on dodge/death. */
+	void PlayLocalHitStop(float Seconds);
+	void StopLocalHitStop();
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	UFUNCTION(BlueprintPure, Category="Combat|Feedback") bool IsSustainedContactActive() const { return SustainedController.IsValid(); }
+	UFUNCTION(BlueprintPure, Category="Combat|Feedback") int64 GetSustainedRumbleHandle() const { return static_cast<int64>(SustainedRumbleHandle); }
 
 private:
+	FTimerHandle HitStopTimer;
+	float PreviousHitStopDilation = 1.f;
+	bool bHitStopActive = false;
+	TWeakObjectPtr<APlayerController> SustainedController;
+	TWeakObjectPtr<class UAscendCombatCameraShake> SustainedShake;
+	uint64 SustainedRumbleHandle = 0;
 	void PlayShake(APlayerController* Controller, const FAscendFeedbackImpulse& Impulse, const FVector& WorldDirection, float Scale);
 	void PlayRumble(APlayerController* Controller, const FAscendFeedbackImpulse& Impulse, float Scale);
 	/** Converts a world direction into camera-local space for the shake kick. */
 	static FVector ToCameraLocalDirection(const APlayerCameraManager* CameraManager, const FVector& WorldDirection);
 
 	uint64 ActiveRumbleHandle = 0;
+	FName ActiveImpulseKind = NAME_None;
 	int32 PlayedImpulseCount = 0;
 	TWeakObjectPtr<UAscendCombatCameraShake> ActiveShake;
 };

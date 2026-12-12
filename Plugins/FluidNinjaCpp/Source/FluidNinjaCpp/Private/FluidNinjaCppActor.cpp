@@ -1,4 +1,6 @@
 #include "FluidNinjaCppActor.h"
+#include "FluidNinjaTraceQuery.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "FluidNinjaCppComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -987,6 +989,9 @@ void AFluidNinjaCppActor::Tick(float DeltaTime)
 
 void AFluidNinjaCppActor::GatherSimulationInputs()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_GatherSimulationInputs);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, GatherSimulationInputsMs);
+    FFluidNinjaTraceQueryScope QueryScope(NinjaLiveComponent);
     if (DisableBlueprint || !NinjaLiveComponent) return;
     if (NinjaLiveComponent->TickBlocker) return;
     if (!NinjaLiveComponent->InitDone) return;
@@ -1055,7 +1060,9 @@ void AFluidNinjaCppActor::GatherSimulationInputs()
         for (UPrimitiveComponent* Part : Overlaps)
         {
             if (!Part || Part->GetOwner() == this || ExcludeSpecificActorsFromOverlap.Contains(Part->GetOwner())) continue;
-            if (Part->GetOwner()->FindComponentByClass<UFluidNinjaCppComponent>()) continue;
+            // A character may own its own canvas and still interact with this
+            // world-space simulation. Only other simulation actors are excluded.
+            if (Part->GetOwner()->IsA<AFluidNinjaCppActor>()) continue;
             const bool PrimitiveTagged = !TrackActorPrimitiveComponentsWithTag.IsNone() && Part->ComponentHasTag(TrackActorPrimitiveComponentsWithTag);
             TArray<USkeletalMeshComponent*> Meshes; Part->GetOwner()->GetComponents(Meshes);
             TArray<USkeletalMeshComponent*> TaggedMeshes;

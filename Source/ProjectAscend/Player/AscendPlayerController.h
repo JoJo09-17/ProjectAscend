@@ -10,7 +10,9 @@ class UAscendAbilitySlotComponent;
 class UAscendAbilitySystemComponent;
 class AAscendRangedProjectile;
 class AAscendEnemyCharacter;
+class AAscendCharacterBase;
 struct FInputActionValue;
+struct FKey;
 
 /**
  * Player controller for the ARPG top-down template.
@@ -30,6 +32,10 @@ public:
 	virtual void PlayerTick(float DeltaTime) override;
 	virtual void OnPossess(APawn* aPawn) override;
 	virtual void OnUnPossess() override;
+	virtual void FlushPressedKeys() override;
+	AAscendCharacterBase* GetCameraCombatTarget() const;
+	/** Current ability aim without changing the active attack or character facing. */
+	FVector GetAbilityAimDirection() const;
 	
 	/** Returns the world-space location under the mouse cursor via visibility trace. */
 	UFUNCTION(BlueprintCallable, Category = "Ascend|Input")
@@ -51,6 +57,7 @@ public:
 
 	void Input_AbilityInputTagPressed(FGameplayTag InputTag);
 	void Input_AbilityInputTagReleased(FGameplayTag InputTag);
+	UFUNCTION(BlueprintCallable, Category="Magic") void ToggleSpellbook();
 
 	UFUNCTION(BlueprintPure, Category = "Ascend|Abilities")
 	UAscendAbilitySlotComponent* GetAbilitySlotComponent() const { return AbilitySlotComponent; }
@@ -58,6 +65,9 @@ public:
 	/** Fires the quick, single-shot ranged attack bound to the left mouse button. */
 	UFUNCTION(BlueprintCallable, Category = "Ascend|Combat")
 	void FireLightAttack();
+	void ClearCombatInputForStagger();
+	/** Returns whether a nearby crystal consumed the interaction, even if selection is blocked. */
+	UFUNCTION(BlueprintCallable, Category="Ascend|Interaction") bool TryInteractWithElementCrystal();
 
 	/**
 	 * Fires the right-click heavy attack. ChargeAlpha is intentionally exposed for
@@ -68,17 +78,40 @@ public:
 
 private:
 	friend class FAscendMeleeSweepTest;
+	friend class FAscendPlayer3CTest;
+	void ResetSprintInput();
 	friend class FAscendFighterProfileTest;
+	friend class FAscendFighter3CTest;
+	friend class FAscendArcherMixedComboTest;
+	friend class FAscendFighterRushTest;
+	friend class FAscendSaberSkillSlotsTest;
 	friend class UAscendMeleeCombatComponent;
 	void PrepareAttackFacing(bool bContinueCombo = false);
 	void HandleRangedAttackFinished(bool bInterrupted);
 	void ExecuteQueuedRangedAttack();
-	bool bQueuedRangedLight = false;
-	double QueuedRangedInputTime = 0.0;
+	void RequestCombatAttack(bool bHeavy, float ChargeAlpha = 0.f);
+	double BowPressedAt = -1.;
+public:
+    double GetBowPressedAt() const { return BowPressedAt; }
+private:
+    bool bBowGamepad = false;
+    uint64 BowRumbleHandle = 0;
+    void UpdateBowRumble();
+    void CancelBowInput();
+    void CancelMappedButton(const FInputActionValue& Value, int32 Command, bool bGamepad);
+    bool HandleBowButton(bool bPressed, bool bGamepad);
+    bool bQueuedRangedAttack = false;
+	bool bQueuedRangedHeavy = false;
+	float QueuedRangedChargeAlpha = 0.f;
+	double QueuedRangedExpiresAt = 0.0;
 	FTimerHandle QueuedRangedAttackTimer;
 	FVector ResolveDodgeDirection() const;
 	FVector LastMoveDirection = FVector::ZeroVector;
 	void BindCombatActions();
+	/** E / gamepad A prioritize world interactions; paired releases never become combat or jump input. */
+	bool TryHandleWorldInteractionInput(const FKey& Key);
+	TSet<FName> PortalInteractionHeldKeys;
+	bool bProcessingGamepadAbilityInput = false;
 	void HandleMappedButton(const FInputActionValue& Value, int32 Command, bool bGamepad, bool bPressed);
 	void HandleGamepadStick(const FInputActionValue& Value, bool bMove);
 	void HandleKeyboardActivity(const FInputActionValue& Value);
@@ -94,14 +127,22 @@ private:
 	bool IsMagnetCandidate(const class AAscendEnemyCharacter* Enemy, float Range) const;
 	/** Dashes the avatar to a standoff in front of the target over DashDuration seconds. */
 	void DashInFrontOfTarget(APawn* Avatar, const class AAscendEnemyCharacter* Target, float StopDistance, float DashDuration);
+	/** Collision-safe finisher blink to the rear of the current explicit lock target. */
+	bool BlinkBehindLockedTarget(float BackDistance, float MaxRange);
 	/**
 	 * Applies the dash picked by the last PrepareAttackFacing(). Called once the attack is running:
 	 * starting an attack stops movement and re-arms animation root motion, which would otherwise
 	 * consume the dash before it moves the character.
 	 */
 	void ApplyPendingMagnetDash();
+	void ClearMeleeMagnet();
+	FTimerHandle MeleeMagnetTimer;
+	TWeakObjectPtr<class UAnimInstance> MagnetAnim;
+	uint8 MagnetPreviousRootMotionMode = 0;
 	void PerformGamepadDodge();
 	FVector GamepadDirectionToWorld(const FVector2D& Stick) const;
+	UFUNCTION(Server, Reliable) void ServerInteractWithElementCrystal(class AAscendElementCrystal* Crystal);
+	bool bCrystalInteractionHeld = false;
 	bool bUsingGamepad = false;
 	bool bTargetSwitchLatched = false;
 	double NextDodgeTime = 0.0;

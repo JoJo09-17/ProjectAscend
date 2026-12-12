@@ -11,4 +11,6 @@ UCLASS()
 class PROJECTASCEND_API AAscendGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
+public:
+	virtual UClass* GetDefaultPawnClassForController_Implementation(AController* Controller) override;
 };

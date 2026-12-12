@@ -1,0 +1,3 @@
+prefix_rule(pattern=["C:\\Users\\asus\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\native\\powershell\\pwsh.exe", "-Command", "& 'D:\\JoJoEngine\\UnrealEngine\\Engine\\Build\\BatchFiles\\Build.bat' ProjectAscendEditor Win64 Development 'D:\\JoJoEngine\\ProjectAscend\\ProjectAscend.uproject' -WaitMutex -NoHotReloadFromIDE"], decision="allow")
+prefix_rule(pattern=["python", "D:\\JoJoEngine\\ProjectAscend\\Scripts\\RunEditorPython.py", "Emissary\\VerifyEmissaryAssets.py"], decision="allow")
+prefix_rule(pattern=["python", "Emissary\\RunEmissaryChecks.py"], decision="allow")

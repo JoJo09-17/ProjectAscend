@@ -1,0 +1,132 @@
+#include "/Engine/Public/Platform.ush"
+// Velocity is signed cm/s in RGB. Alpha is reserved. Layout matches FAscendWindMotorGPU.
+struct FWindMotor
+{
+    float4 PositionRadius;
+    float4 DirectionStrength;
+    float4 BoxExtentType;
+    float4 AxisX;
+    float4 AxisY;
+    float4 AxisZ;
+    float4 ShapeAndFalloff;
+};
+
+#include "/AscendWind/Private/WindWave.ush"
+
+Texture3D<float4> InputVolume;
+RWTexture3D<float4> OutputVolume;
+StructuredBuffer<FWindMotor> Motors;
+uint3 GridSize;
+float3 HistoryMin;
+float3 HistoryCellSize;
+float3 CellSize;
+float3 GridMin;
+float3 EnvironmentWind;
+float3 ShiftCells;
+float DeltaSeconds;
+float3 DiffusionFactors;
+uint MotorCount;
+
+bool Inside(int3 C)
+{
+#if WIND_PASS == 6
+    uint3 historySize;
+    InputVolume.GetDimensions(historySize.x, historySize.y, historySize.z);
+    return all(C >= 0) && all(C < int3(historySize));
+#else
+    return all(C >= 0) && all(C < int3(GridSize));
+#endif
+}
+
+float3 LoadWind(int3 C)
+{
+    return Inside(C) ? InputVolume.Load(int4(C, 0)).xyz : EnvironmentWind;
+}
+
+float3 SampleWind(float3 C)
+{
+    int3 Base = int3(floor(C));
+    float3 T = frac(C);
+    float3 X00 = lerp(LoadWind(Base), LoadWind(Base + int3(1,0,0)), T.x);
+    float3 X10 = lerp(LoadWind(Base + int3(0,1,0)), LoadWind(Base + int3(1,1,0)), T.x);
+    float3 X01 = lerp(LoadWind(Base + int3(0,0,1)), LoadWind(Base + int3(1,0,1)), T.x);
+    float3 X11 = lerp(LoadWind(Base + int3(0,1,1)), LoadWind(Base + int3(1,1,1)), T.x);
+    return lerp(lerp(X00, X10, T.y), lerp(X01, X11, T.y), T.z);
+}
+
+float MotorWeight(FWindMotor M, float3 P)
+{
+    float3 D = P - M.PositionRadius.xyz;
+    if (M.ShapeAndFalloff.z > 0.5)
+    {
+        float3 Previous = float3(M.AxisX.w, M.AxisY.w, M.AxisZ.w);
+        float3 Segment = M.PositionRadius.xyz - Previous;
+        float T = saturate(dot(P - Previous, Segment) / max(dot(Segment, Segment), 1e-5));
+        D = P - (Previous + Segment * T);
+    }
+    float Edge = 0;
+    if (M.ShapeAndFalloff.x < 0.5)
+    {
+        Edge = length(D) / max(M.PositionRadius.w, 1);
+    }
+    else
+    {
+        float3 Q = float3(dot(D, M.AxisX.xyz), dot(D, M.AxisY.xyz), dot(D, M.AxisZ.xyz));
+        Edge = max(max(abs(Q.x) / max(M.BoxExtentType.x, 1), abs(Q.y) / max(M.BoxExtentType.y, 1)), abs(Q.z) / max(M.BoxExtentType.z, 1));
+    }
+    float Falloff = max(M.ShapeAndFalloff.y, 0.001);
+    return saturate((1 - Edge) / Falloff);
+}
+
+[numthreads(8, 8, 1)]
+void MainCS(uint3 Id : SV_DispatchThreadID)
+{
+    if (any(Id >= GridSize)) return;
+    int3 C = int3(Id);
+#if WIND_PASS == 0 // Stage 1: pure copy, also final fixed-output export.
+    OutputVolume[Id] = InputVolume.Load(int4(C, 0));
+#elif WIND_PASS == 6 // Resample the previous grid at this voxel's world position.
+    float3 worldPosition = GridMin + (float3(C) + 0.5) * CellSize;
+    OutputVolume[Id] = float4(SampleWind((worldPosition - HistoryMin) / HistoryCellSize - 0.5), 0);
+#elif WIND_PASS == 1 // Fill newly allocated field with environment wind.
+    OutputVolume[Id] = float4(EnvironmentWind, 0);
+#elif WIND_PASS == 2 // Rolling shift. Integer shifts keep the trilinear sampler exact.
+    OutputVolume[Id] = float4(SampleWind(float3(C) + ShiftCells), 0);
+#elif WIND_PASS == 3 // Ordered injection; blockers must be last.
+    float3 P = GridMin + (float3(Id) + 0.5) * CellSize;
+    float3 Wind = LoadWind(C);
+    [loop] for (uint I = 0; I < MotorCount; ++I)
+    {
+        FWindMotor M = Motors[I];
+        float Weight = MotorWeight(M, P);
+        if (Weight <= 0) continue;
+        uint Type = (uint)M.BoxExtentType.w;
+        if (Type == 4)
+        {
+            // Relax toward the gust velocity, rather than accumulating an endless force.
+            // Gusts oscillate around the authored prevailing wind, rather than erasing it.
+            Wind = lerp(Wind, EnvironmentWind + AscendWaveVelocity(M, P), 1 - exp(-M.DirectionStrength.w * Weight * DeltaSeconds));
+            continue;
+        }
+        float3 D = P - M.PositionRadius.xyz;
+        float3 Direction = 0;
+        if (Type == 0) Direction = M.DirectionStrength.xyz;
+        else if (Type == 1) Direction = normalize(D + float3(1e-5, 0, 0)) * M.DirectionStrength.w;
+        else if (Type == 2) Direction = normalize(cross(M.AxisX.xyz, D) + float3(1e-5, 0, 0)) * M.DirectionStrength.w;
+        if (Type == 3) Wind = lerp(Wind, 0, Weight * saturate(1 + M.ShapeAndFalloff.w));
+        else if (M.ShapeAndFalloff.z > 0.5)
+            Wind = lerp(Wind, EnvironmentWind + Direction, 1 - exp(-M.ShapeAndFalloff.w * Weight * DeltaSeconds));
+        else Wind += (Direction + float3(M.AxisX.w, M.AxisY.w, M.AxisZ.w)) * Weight * DeltaSeconds;
+    }
+    OutputVolume[Id] = float4(Wind, 0);
+#elif WIND_PASS == 4 // Backward semi-Lagrangian advection.
+    float3 V = LoadWind(C);
+    float3 Previous = float3(C) - V * DeltaSeconds / CellSize;
+    OutputVolume[Id] = float4(SampleWind(Previous), 0);
+#elif WIND_PASS == 5 // Jacobi implicit diffusion, caller dispatches three iterations.
+    float3 Neighbors = DiffusionFactors.x * (LoadWind(C + int3(1,0,0)) + LoadWind(C + int3(-1,0,0))) +
+        DiffusionFactors.y * (LoadWind(C + int3(0,1,0)) + LoadWind(C + int3(0,-1,0))) +
+        DiffusionFactors.z * (LoadWind(C + int3(0,0,1)) + LoadWind(C + int3(0,0,-1)));
+    OutputVolume[Id] = float4((LoadWind(C) + Neighbors) / (1 + 2 * (DiffusionFactors.x + DiffusionFactors.y + DiffusionFactors.z)), 0);
+#endif
+}

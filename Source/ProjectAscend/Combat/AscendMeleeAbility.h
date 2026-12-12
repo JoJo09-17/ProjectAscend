@@ -13,6 +13,7 @@ class PROJECTASCEND_API UAscendMeleeAbility : public UAscendAnimationAbility
 public:
 	UAscendMeleeAbility();
 	bool ContinueAttack(const FAscendMeleeAttack& NextAttack);
+	bool FinishForMovement(float BlendTime);
 	virtual bool CanActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayTagContainer* SourceTags=nullptr, const FGameplayTagContainer* TargetTags=nullptr,
 		FGameplayTagContainer* OptionalRelevantTags=nullptr) const override;

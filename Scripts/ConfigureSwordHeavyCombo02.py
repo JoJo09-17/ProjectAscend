@@ -7,10 +7,10 @@ profile = unreal.load_asset(root + '/Profiles/DA_Saber_Manny')
 assert profile
 
 # Heavy stages replace the legacy single heavy attack, which stays as the fallback.
-# Damage climbs into the finisher. The heavy chain plays slower than the authored speed so
-# it reads as a committed swing: 0.85 against the 1.15 the old single heavy used.
+# Damage climbs into the finisher. The chain first shipped at 0.85 to read as a committed swing,
+# but that felt sluggish in play, so it now runs at the 1.15 cadence the legacy single heavy used.
 STAGE_DAMAGE = [20.0, 24.0, 28.0, 36.0]
-PLAY_RATE = 0.85
+PLAY_RATE = 1.15
 FEEDBACK_SCALE = 1.2
 
 legacy = profile.get_editor_property('heavy_attack')
@@ -34,6 +34,9 @@ for i in range(1, 5):
     attack.set_editor_property('damage_multiplier', 1.0)
     attack.set_editor_property('play_rate', PLAY_RATE)
     attack.set_editor_property('hit_feedback_scale', FEEDBACK_SCALE)
+    attack.set_editor_property('blink_behind_locked_target', i == 4)
+    attack.set_editor_property('blink_behind_distance', 110.0)
+    attack.set_editor_property('blink_max_target_range', 1200.0)
     attacks.append(attack)
     report['heavy_attacks'].append({
         'montage': montage.get_path_name(),

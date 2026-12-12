@@ -1,4 +1,6 @@
 #include "FluidNinjaCppComponent.h"
+#include "FluidNinjaTraceQuery.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "NiagaraComponent.h"
 #include "NiagaraDataInterfaceArrayFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -83,6 +85,8 @@ void UFluidNinjaCppComponent::CompletePainterStartup(int32 Linkage)
 
 void UFluidNinjaCppComponent::UpdatePainterV2()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_UpdatePainterV2);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, UpdatePainterV2Ms);
     // Keep the reflected history equal to the preceding sample, as in the
     // Blueprint; Niagara consumes this history before the current sample.
     LastPositionArray = PositionArray;
@@ -136,6 +140,8 @@ void UFluidNinjaCppComponent::UpdatePainterV2()
 
 void UFluidNinjaCppComponent::ForwardPainterScalars()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_ForwardPainterScalars);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, ForwardPainterScalarsMs);
     if (!NiagaraBasedPainter || !MI_CollisionPainterDot || !UsePAINTER_V2_ToTrackObjects || SingleTargetMode_LEGACY) return;
     for (const FScalarParameterValue& Parameter : MI_CollisionPainterDot->ScalarParameterValues)
         if (Parameter.ParameterInfo.Name != TEXT("BrushSize")) NiagaraBasedPainter->SetVariableFloat(Parameter.ParameterInfo.Name, Parameter.ParameterValue);

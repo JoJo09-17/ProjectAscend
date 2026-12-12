@@ -1,0 +1,605 @@
+{
+  "sessions": [
+    {
+      "id": "rollout-2026-09-12T16-25-50-01a094b9-0c42-7582-a11f-94de077a4124",
+      "title": "导入UAL2动画搭建近战系统",
+      "summary": "在 Combat 目录继续开发战斗系统，选定并下载 Quaternius Universal Animation Library 2，导入引擎后重定向到项目角色，接入近战技能与刀光碰撞盒的伤害判断。过程中出现攻击无动画、fighter 职业切换不生效等问题。最后排查出为让职业生效而设置场景角色 Auto Possess Player 0，绕过了 PlayerStart 生成流程。",
+      "work": [
+        "检索并选定 Quaternius Universal Animation Library 2 作为动画资产来源",
+        "将动画包导入引擎并重定向到项目主角 Skeleton",
+        "接入近战技能与刀光碰撞盒的伤害判定",
+        "排查近战攻击使用哪个动画资产、攻击没有动画的原因",
+        "排查 fighter 职业配置未生效的原因",
+        "定位场景角色被直接附身、绕过 PlayerStart 的配置错误"
+      ],
+      "decisions": [
+        "动画资产统一采用 Quaternius Universal Animation Library 2，理由是其他库过于卡通",
+        "撤回场景角色 Auto Possess Player 0，保留在 PlayerStart 生成并附身主角的原流程",
+        "职业配置应作用于 PlayerStart 新生成的主角，而非场景中放置的角色",
+        "统一一个玩家职业 DA 入口，切换 Saber/Fighter 后出生主角直接使用所选配置"
+      ],
+      "openItems": [
+        "职业 DA 入口与 PlayerStart 生成流程的统一改造尚未完成",
+        "近战手感与实机验证未确认"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "Quaternius Universal Animation Library 2",
+        "PlayerStart / Auto Possess Player",
+        "职业 DA"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-20T23-18-54-01a0bf66-176e-7510-a004-e1dc914e902c",
+      "title": "修复受击特效骨骼读取未传参",
+      "summary": "针对 /Game/Combat/FX/NS_EnemyImpact_Default 使用 User 参数 Skeleton Attribute Reader 但生成时识别不到骨骼的问题，排查源码确认初始化未传入骨架。修复后在 AscendImpactFXProfile.cpp 激活前把受击角色主 Mesh 写入该参数。编译通过，战斗回归 6/7 通过。",
+      "work": [
+        "排查 NS_EnemyImpact_Default 的 User.Skeletal Mesh Reader 参数未初始化的源码路径",
+        "在 AscendImpactFXProfile.cpp 生成逻辑中激活前传入受击角色主 Mesh",
+        "将参数名做成可在 DA 中修改",
+        "重新编译并重新打开编辑器",
+        "运行战斗回归测试"
+      ],
+      "decisions": [
+        "生成特效前统一由 AscendImpactFXProfile 注入受击角色主 Mesh 到 User.Skeletal Mesh Reader",
+        "参数名保持可在 DA 中配置而非硬编码"
+      ],
+      "openItems": [
+        "战斗回归 6/7，剩余失败为受击材质基线断言",
+        "特效视觉效果尚未实机确认"
+      ],
+      "systems": [
+        "/Game/Combat/FX/NS_EnemyImpact_Default",
+        "Source/ProjectAscend/Combat/AscendImpactFXProfile.cpp",
+        "受击材质基线断言"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-21T21-59-10-01a0c443-75e8-7f53-85b7-6e8d74b24805",
+      "title": "元素龙与五种元素使者敌人",
+      "summary": "用 Elemental_Dragon 资产制作元素龙敌人，包含远程、近战与状态机，并接入战斗 DA、血条和受击材质控制器。随后扩展为风、雷、水、火、土五种属性的龙，加入龙吼范围击退与僵直、屏幕震动、起飞属性技能（火龙头顶陨石，玩家周围随机生成、同屏不超过 8 个）。最后用 EarthElemental 资产同样做出五种元素使者，完成 PIE 流程验证。",
+      "work": [
+        "基于 /Game/ArtAsset/Character/Monster/T3/Elemental_Dragon 制作元素龙敌人类型与状态机",
+        "接入现有战斗 DA、血条与受击材质控制器 DA",
+        "修正龙模型倾斜与飞行状态机缺失",
+        "制作风、雷、水、火、土五种属性的龙，属性技能可配置",
+        "为龙吼动画加入范围击退、全体玩家僵直与强屏幕震动",
+        "实现火龙起飞释放陨石，玩家周围随机生成且同屏不超过 8 个",
+        "基于 /Game/ArtAsset/Character/Monster/T2/EarthElemental 制作五种元素使者",
+        "在蓝图中实现警觉、追击、换位、近战、施法、受击、返回、死亡状态",
+        "用 Spell 动作做远程：风散射、雷三连发、水大球、火两连发、土重型球"
+      ],
+      "decisions": [
+        "元素属性体系与元素系统任务同步为风、雷、水、火、土，替换原金木水火土",
+        "五种属性龙的起飞技能采用可灵活配置的写法以保证鲁棒性，当前先落地火龙陨石",
+        "陨石暂用临时大球代替，生成范围为玩家周围随机、同屏上限 8 个",
+        "允许与元素系统制作任务互发源码接口和编译状态，并协调共用编辑器避免互相关闭",
+        "元素使者蓝图放在 /Game/Blueprints/AI/Emissaries",
+        "远程子弹先用简单球体代替，特效后续制作"
+      ],
+      "openItems": [
+        "完整回归 20/21 通过，剩余为已有 Dummy 无渲染模式特效断言",
+        "人工手感与多人联机尚未验收",
+        "龙与使者的特效、子弹美术资源待替换"
+      ],
+      "systems": [
+        "/Game/ArtAsset/Character/Monster/T3/Elemental_Dragon",
+        "/Game/ArtAsset/Character/Monster/T2/EarthElemental",
+        "/Game/Blueprints/AI/Emissaries",
+        "战斗 DA / 血条 / 受击材质控制器",
+        "元素系统"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T12-57-58-01a0c77a-553a-7b90-9ed8-8ba57d2f191b",
+      "title": "元素系统基建与风场Notify",
+      "summary": "搭建元素系统基建：开局无元素状态，玩家在主城选择元素力；火/土/风/水/雷分别对应攻击力、防御力、攻击速度、元素力最大值、移动速度，并给所有怪物和角色增加元素属性。加入五元素结晶 BP 与手柄 A 键交互选择，UI 显示亲和力。后续为 fighter 技能1加元素力消耗机制，并把收尾风力抽成通用 Directional Wind Notify。",
+      "work": [
+        "建立元素系统基建与开局无元素状态",
+        "给所有怪物与角色增加风、雷、水、火、土元素属性",
+        "扩展 UI 实时显示五种元素亲和力值",
+        "在 developmentmap 制作五个元素结晶 BP，走近按手柄 A 键交互选择元素",
+        "为 fighter 技能1增加 montage3 快速挥拳每拳消耗 5 点元素力、不足则停止挥拳进入 montage4 的机制",
+        "实现打空不扣除元素力",
+        "梳理并整合角色上过多的 Component 到统一系统配置",
+        "为最后一击实现向下单向力，抽象为通用 Directional Wind Notify",
+        "编写 DirectionalWind.md 配置说明"
+      ],
+      "decisions": [
+        "元素为风、雷、水、火、土，火=攻击力、土=防御力、风=攻击速度、水=元素力最大值、雷=移动速度",
+        "五元素亲和力初始各为 0，UI 实时显示；成长及战斗影响后续再定",
+        "将现有元素属性加成直接显示为亲和力值",
+        "元素结晶交互初始给 10 点亲和力，上限 100%，按比例线性增加对应数值",
+        "元素力不足时停止挥拳并进入 montage4，打空不扣除元素力",
+        "收尾风力不命名为 finisher，统一为通用 Directional Wind，可挂在任意 Montage 上",
+        "Saber 最后一击 Directional Wind 方向为世界坐标 (0,0,-1)，范围与强度在 DA_DirectionalWind_Downward 调整"
+      ],
+      "openItems": [
+        "亲和力成长曲线及其对战斗的具体影响尚未确定",
+        "完整游戏流程中的元素选择流程后续再设计",
+        "角色 Component 整合方案未给出最终结构"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "Source/ProjectAscend/Combat/DirectionalWind.md",
+        "DA_DirectionalWind_Downward",
+        "/Game/Maps/DevelopmentMap",
+        "元素结晶 BP / 元素系统 UI"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-26T23-12-54-01a0de46-c2d9-7093-8378-cf925a82c31b",
+      "title": "腾空上挑连段与风场审查",
+      "summary": "修正 Attack_Up 起手实现，确认应使用 Floor_To_Air 腾空上挑再接空中旋转，并修正原配置在 0.32 秒就切走动画的问题。为空中旋转补 hitbox 解决跳太高打不到人，把旋转风场改为向角色聚集、最后一击再弹开，收尾抽成通用 Directional Wind。最后只读审查生命周期与清理路径。",
+      "work": [
+        "修正 Attack_Up 起手，改用 Floor_To_Air 腾空上挑并衔接空中旋转",
+        "修正上挑动画在 0.32 秒被切走的问题",
+        "为空中旋转段增加 hitbox 以解决打不到人的问题",
+        "将旋转期间风场改为向角色聚集的力，最后一击改为弹开",
+        "把收尾单向力抽象为通用 Directional Wind",
+        "只读审查风场 Notify 的生命周期、重叠窗口与清理逻辑"
+      ],
+      "decisions": [
+        "Attack_Up 起手采用 Floor_To_Air 腾空上挑，而非普通上挑",
+        "旋转阶段风场为向角色聚集的吸引力，收尾一击改为外弹",
+        "收尾力统一用 Directional Wind 而非专用 finisher"
+      ],
+      "openItems": [
+        "审查结论为未发现需修改的生命周期、重叠窗口或清理缺陷，但重复 Begin、过期 End、Montage 中断、闪避、受击与死亡路径只做了只读推断，未实机验证"
+      ],
+      "systems": [
+        "Attack_Up / Floor_To_Air 动画",
+        "空中旋转 hitbox",
+        "Directional Wind Notify",
+        "Source/ProjectAscend/Combat"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-32-55-01a0c79a-5569-79f1-86db-4eb5c847c78d",
+      "title": "天空城随机房间与交互改造",
+      "summary": "实现类似以撒的结合的随机房间生成机制，从主城进入天空城区域，每房间生成不同怪物并复用现有 spawner BP。美术资源被否定后改为白模与算法优先，并将房间改为独立空岛、岛间用传送门连接，光照使用用户配置的 LevelVisuals，生成草地与树木。最后统一手柄交互键与卷轴交互点。",
+      "work": [
+        "实现随机房间生成机制与天空城区域入口，复用现有 spawner BP",
+        "对比参考图后改为先做算法与小地图，再处理美术",
+        "将美术资源替换为 DevelopmentMap 白模，参考风中行者地图设计非方正房间",
+        "改为每座岛独立、无桥连接、岛间通过传送门通行",
+        "接入用户配置的 LevelVisuals 光照",
+        "在岛屿上生成草地与树木",
+        "在出生点旁添加通往 skycity 的传送门与卷轴交互点",
+        "把手柄场景交互键统一改为 A 并补充卷轴交互",
+        "更新交互提示 UI"
+      ],
+      "decisions": [
+        "小地图与生成算法优先于美术资产",
+        "岛屿为独立空岛、无桥链接，岛间通过传送门移动",
+        "场景光照使用用户已配置的 LevelVisuals 而非自建灯光",
+        "场景交互统一为手柄 A 键，卷轴靠近 A 打开、B 关闭，保留键盘 E/K",
+        "Y 保留重击，交互时不误触跳跃"
+      ],
+      "openItems": [
+        "尚未用实体手柄测试交互",
+        "美术资产仍为白模，待后续替换"
+      ],
+      "systems": [
+        "Content 工作目录",
+        "天空城随机房间生成 / spawner BP",
+        "小地图",
+        "/Game/Maps/DevelopmentMap",
+        "LevelVisuals",
+        "传送门 / 卷轴交互"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-43-23-01a0c7a3-ec1c-7750-b817-2888bf4e1154",
+      "title": "桥路径函数与传送门白模分支",
+      "summary": "天空城随机房间长任务的子任务：新增 BlueprintPure GetConnectionPath(A,B)，返回共享桥路径经 ActorTransform 转换后的世界坐标；Portal 白模分支清理旧 PortalMesh 只加载 Development 白模网格与材质；并接入展开地图的快捷键。",
+      "work": [
+        "新增 BlueprintPure GetConnectionPath(A,B) 返回共享桥路径的世界坐标",
+        "为 Portal 增加白模分支，清空旧 PortalMesh 后仅加载 Development 白模网格与材质",
+        "接入 M、Tab 与手柄 Special_Left 展开地图",
+        "重新冻结 4 个文件"
+      ],
+      "decisions": [
+        "坐标合同：GetConnectionPath 输出经 ActorTransform 转换后的世界坐标",
+        "白模分支清空旧 PortalMesh，只保留 Development 白模网格与材质"
+      ],
+      "openItems": [
+        "已提醒父代理同步清理旧 BP/地图中的艺术网格硬引用",
+        "本次未编译、未操作编辑器"
+      ],
+      "systems": [
+        "Content 工作目录",
+        "Portal 白模分支",
+        "GetConnectionPath",
+        "展开地图输入绑定"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-44-00-01a0c7a4-7c82-7f21-9917-9140784abff0",
+      "title": "地牢布局白模算法",
+      "summary": "完成天空城地牢布局白模算法：深度主路径加受限支路与环，Boss 保证为严格最远叶节点，使用四类非方形星形轮廓并保证安全核心半径，门点沿实际邻居方向落在轮廓长边。新增白模配置、小地图范围、访问状态与生成参数，自动化测试扩展到 512 种子。",
+      "work": [
+        "实现深度主路径、受限支路与环的布局生成算法",
+        "保证 Boss 房为严格最远的叶节点",
+        "实现四类非方形星形轮廓，安全核心半径不少于 900cm",
+        "让门点沿实际邻居方向落在轮廓长边，桥折线由地图与场景共用",
+        "新增白模配置、小地图范围、访问状态与生成参数",
+        "将自动化测试扩展到 512 种子及凹轮廓、桥、门点、参数边界检查"
+      ],
+      "decisions": [
+        "Boss 房必须是严格最远的叶节点",
+        "轮廓为四类非方形星形，安全核心半径至少 900cm",
+        "坐标合同：GatePoints 与桥点均为 Dungeon 局部绝对坐标，Footprint 与 ContainsPoint 输入相对房心"
+      ],
+      "openItems": [
+        "未编译、未操作编辑器"
+      ],
+      "systems": [
+        "Content 工作目录",
+        "地牢布局白模算法",
+        "小地图",
+        "自动化测试（512 种子）"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-44-26-01a0c7a4-e023-7f51-bfc3-36a583826db0",
+      "title": "地牢生成代码只读审查",
+      "summary": "对地牢生成相关代码做只读审查，未发现其他数组自引用或确定的越界崩溃，但发现两项需关注问题：PMC 顶面三角绕序与引擎 GenerateBoxMesh 相反，可能被剔除并影响导航；以及 Dungeon 在非零旋转或非单位缩放下房间检测、墙和门只应用位置导致错位。",
+      "work": [
+        "只读审查地牢生成代码中的数组自引用与越界风险",
+        "比对 Dungeon.cpp 顶面三角绕序与引擎 GenerateBoxMesh 的差异",
+        "检查平台与 HUD 使用完整变换、房间检测与墙门只加位置的不一致"
+      ],
+      "decisions": [
+        "PMC 顶面应反转三角索引并保留外向法线，同时验证画面与导航",
+        "当前约束 Dungeon 旋转为零、缩放为一，以规避变换错位"
+      ],
+      "openItems": [
+        "高优先级：Dungeon.cpp:38 顶面三角绕序反了，可能导致顶面被剔除及导航生成异常，尚未修复",
+        "Dungeon 非零旋转或非单位缩放下的房间检测、墙门错位为条件性问题",
+        "本次只审查，未修改文件"
+      ],
+      "systems": [
+        "Source/ProjectAscend/World/SkyCity/AscendSkyCityDungeon.cpp",
+        "PMC GenerateBoxMesh",
+        "导航生成",
+        "HUD"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-09T13-14-50-01a11f15-e3ec-71d2-b21c-00b21fbb5beb",
+      "title": "空岛独立化前置资产调查",
+      "summary": "按 grill-me 要求调查把天空城改为独立空岛、岛间经传送门通行所需的资产与源码改造点。确认 LevelVisuals 应直接复用原 BP，草优先复用 DevelopmentMap 的 PainterlyGrass，树有候选但无 DevelopmentMap 使用证据。结论指出岛间传送与逐层抬高必须同步改动一系列坐标与检测点。",
+      "work": [
+        "核查 /Game/LevelPrototyping/Blueprints/LevelVisuals 的 DAList 与时间索引机制",
+        "核查 DevelopmentMap 实际使用的 PainterlyGrass 五种网格与 FoliageType",
+        "核查 Grass_Tutorial 与 MedievalHouse 的树木候选及三角数",
+        "梳理 AscendSkyCityPortal 目前仅 OpenLevel、缺少同关卡目标岛功能",
+        "梳理 Dungeon 的 DebugVisitRoom → RecoverPawn → EnterRoom 同关卡迁移基础",
+        "列出逐层抬高需同步的位置、PMC Z、围边、出口、生成点、NavBounds 与恢复点",
+        "定位玩家坠落检测与怪物坠落死亡使用 Dungeon 总基准 Z 的问题"
+      ],
+      "decisions": [
+        "LevelVisuals 直接复用 /Game/LevelPrototyping/Blueprints/LevelVisuals，其 DAList=[DA_Lighting_Night, DA_Lighting_Day]、默认 TimeIndex=0 夜晚，运行时用 SetTimeIndex 切换",
+        "不要重跑 SetupLightingPresets.py，否则会重写 DA 初始参数",
+        "草优先复用 DevelopmentMap 实际使用的 PainterlyGrass；SM_Detailed_Wave_Grass_05 不宜作为满岛铺草主力",
+        "不盲改共享母材质 M_Painterly_FoliageWind；M_Pampas_Ground 为 Unlit 不宜作为接受光照的岛面",
+        "Grass_Tutorial 的草依赖 RVT Color_new，独立浮岛场景不应照搬"
+      ],
+      "openItems": [
+        "AscendSkyCityPortal 缺少生产用同关卡目标岛功能，需新增 Dungeon/目标岛引用",
+        "DebugVisitRoom 不能直接作为正式出口交互，还缺邻接验证、传送门配对、到达安全区与反复触发抑制",
+        "FAscendSkyRoom 只有二维 PlanarCenter，缺少高度字段",
+        "坠落检测与 IsInsideRoom 需改为当前岛高度基准并补相对高度条件",
+        "树木的 LOD、碰撞形状、渲染效果均未在编辑器验证",
+        "本次只读调查，未修改文件、资产或地图，未启动编辑器"
+      ],
+      "systems": [
+        "Source/ProjectAscend/World/AscendLevelVisuals.h/.cpp",
+        "Source/ProjectAscend/World/LightingPresets.md",
+        "/Game/LevelPrototyping/Blueprints/LevelVisuals",
+        "PainterlyGrass Meshes/FoliageType",
+        "AscendSkyCityPortal",
+        "AscendSkyCityDungeon.cpp",
+        "FAscendSkyRoom"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-13T13-25-16-01a133b8-e1a1-7e72-82ef-ebb534b33d02",
+      "title": "天空城资产摆位美感审查",
+      "summary": "针对天空城资产摆放杂乱、缺乏美感的反馈做只读核查。结论是现有空间约束只保证不重叠，不服务构图：树丛角度与玩家观察方向无关，地标与石头各自随机位置和朝向，也没有视线遮挡、前后景层次、主次群落等规则。同时确认了相机俯角与臂长的历史实机数据，以及 DA 已有的控制项。",
+      "work": [
+        "核查 AscendPlayerCharacter.cpp 的相机臂绝对旋转与不随控制器旋转",
+        "核查手柄右摇杆绑定为切换锁定目标、无自由旋转镜头输入",
+        "统计 SkyCity_PlayerScale.json 与 CharacterRoleSplitBefore.json 中的俯角与臂长记录",
+        "梳理中心安全圆、径向通道、门口安全圆、树干 380cm 间隔、岩石占地避让等空间约束",
+        "核查 AscendSkyCityConfig.h 的主题与岩石角色配置项",
+        "核查 SetupSkyBiome.py 与 ImportSelectedRocks.py 的生成参数",
+        "核查顶面单一 Room.Elevation 三角扇与传送门固定内环铺设"
+      ],
+      "decisions": [
+        "数值不采用原生构造默认的 −60°/800cm，实机报告记录为 −55°、yaw 0、臂长 1457cm",
+        "高低差、水流、池塘等需求需先扩展地形结构，现有顶面为单海拔三角扇"
+      ],
+      "openItems": [
+        "缺少视线遮挡检测、前中后景高低限制、主焦点/次群落、单岛同族限种、偏心战斗空地等美感规则",
+        "Landmark 目前仅是资源角色与数量类别，未参与构图",
+        "当前精确俯角仍需实机确认，历史报告未实时读取编辑器",
+        "本次只读核查，未修改文件或编辑器"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Character/Player/AscendPlayerCharacter.cpp",
+        "Source/ProjectAscend/Player/AscendPlayerControllerGamepad.cpp",
+        "Source/ProjectAscend/World/SkyCity/AscendSkyCityDungeon.cpp",
+        "Source/ProjectAscend/World/SkyCity/AscendSkyCityConfig.h",
+        "Content/Developers/SkyCity/Tools/SetupSkyBiome.py",
+        "Content/Developers/SkyCity/SkyCity_PlayerScale.json"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-13T13-29-06-01a133bc-6100-7122-9a1b-b83cfd9dbe87",
+      "title": "DevelopmentMap水体方案定位",
+      "summary": "为给天空城加水流与池塘，定位 DevelopmentMap 现用水体 BP。确认候选为 FluidNinjaLive 的 BP_Level01_NinjaLive10_Cpp，并核实其预设、材质与网格依赖及可调能力。因本机 Unreal Remote 未发现项目节点，未取得世界坐标与有效参数，不能最终确认就是画面中间那块水。",
+      "work": [
+        "定位 DevelopmentMap 中的水体 BP 与地图 actor：/Game/FluidNinjaLive/Cpp/Level01/BP_Level01_NinjaLive10_Cpp",
+        "核对实例引用的预设 DA_Usecase_TiledWater2 与 MI_Water_SingleLayer_CausticsDemo_v2、SM_plane_200x200_Boxed 依赖",
+        "排除 BP_Level01_NinjaLive9_Cpp 为 FluidBlast 而非同类水面",
+        "核查 FluidNinjaCppActor.cpp 中 TraceMeshSize 与 TraceMesh 世界缩放的构造逻辑",
+        "核查 FluidNinjaOriginalActorParameters.h 与 FluidNinjaPresetAsset.h 的网格替换、交互体积、流动方向参数"
+      ],
+      "decisions": [
+        "优先复用 FluidNinjaLive 现成水面 BP 而非新做水体方案",
+        "尚未看到任意河岸样条塑形的接口，只能替换 TraceMesh 与非平面网格"
+      ],
+      "openItems": [
+        "本机 Unreal Remote 未发现项目节点，未取得当前世界、actor 坐标、有效尺寸与交互参数",
+        "不能从空间位置最终确认就是画面中间那个水体",
+        "材料为 SingleLayerWater 系列，不能声称已是 DefaultLit + Toon1",
+        "未切地图、未启动编辑器、未修改任何文件"
+      ],
+      "systems": [
+        "/Game/FluidNinjaLive/Cpp/Level01/BP_Level01_NinjaLive10_Cpp",
+        "/Game/FluidNinjaLive/Presets/DA_Usecase_TiledWater2",
+        "/Game/Maps/DevelopmentMap",
+        "Plugins/FluidNinjaCpp/Source/FluidNinjaCpp/Private/FluidNinjaCppActor.cpp",
+        "Plugins/FluidNinjaCpp/.../FluidNinjaPresetAsset.h"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-15T22-57-55-01a14011-de0f-76d1-a9ba-5d6ab2bd2955",
+      "title": "元素Canvas启动回退测试",
+      "summary": "围绕元素材质与元素继承问题：把燃烧效果接入材质，并处理从 DevelopmentMap 选好元素后进入 SkyCity 未继承的问题。最终只改了 AscendElementCanvasTests.cpp，新增 CanvasStartupFallback 测试，验证清除元素后能恢复真实默认预设。",
+      "work": [
+        "将燃烧效果接入元素 Canvas 材质",
+        "排查从 DevelopmentMap 选择元素后进入 SkyCity 未继承元素的问题",
+        "在 AscendElementCanvasTests.cpp 新增 Ascend.Combat.Elements.CanvasStartupFallback 测试",
+        "用 SetElement(Water) → None 验证真实默认预设恢复",
+        "重复验证延迟初始化后的默认预设及输出材质"
+      ],
+      "decisions": [
+        "元素缺失根因按 Canvas 旧 LoadedPresetAsset 未回退到默认预设处理，并以回归测试锁定该行为"
+      ],
+      "openItems": [
+        "测试仅编译通过，未在编辑器/PIE 实跑验证",
+        "跨关卡元素继承的实际表现待确认"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat/Tests/AscendElementCanvasTests.cpp",
+        "元素 Canvas / 燃烧材质",
+        "/Game/Maps/DevelopmentMap",
+        "SkyCity"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-16T20-52-36-01a144c5-7e3f-71c3-a8e4-b691be3c393f",
+      "title": "延续Canvas回退测试覆盖",
+      "summary": "接续前一天暂停的工作，继续完善 CanvasStartupFallback 回归测试。补充覆盖序列化 InitDone=true 与旧 LoadedPresetAsset 的组合，同时保留启动前与启动后清除元素时恢复原始默认 DA 的检查。",
+      "work": [
+        "更新 CanvasStartupFallback 回归测试",
+        "新增序列化 InitDone=true 与旧 LoadedPresetAsset 组合的覆盖",
+        "保留启动前、启动后清除元素时恢复原始默认 DA 的检查"
+      ],
+      "decisions": [
+        "仅修改指定测试文件，不扩大改动范围"
+      ],
+      "openItems": [
+        "未编译或操作编辑器"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat/Tests/AscendElementCanvasTests.cpp"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T16-05-00-01a148e4-8f5c-7463-b036-f77d54629a13",
+      "title": "落叶与砍草粒子接入",
+      "summary": "增加两个场景特性：自然落叶飘落并躺在地形上、受风场影响；挥刀砍草生成草粒子并削减草高，参考塞尔达效果。实现中修复了同 seed 重生成时遗漏释放旧粒子的问题，Discover 现在同时比较地表纹理对象身份。",
+      "work": [
+        "接入落叶飘落特性，参考 DevelopmentMap 的叶子 Niagara",
+        "让落叶落地后躺在地形上并接受风场影响",
+        "排查落叶碰撞问题与地形 SDF 场缺失的关联",
+        "实现挥刀砍草生成草粒子并削减草高度的效果",
+        "让草粒子同样受风场影响",
+        "修复同 seed 重生成遗漏：Discover 同时比较地表纹理对象身份",
+        "发现新纹理时释放旧粒子并重新收集树木"
+      ],
+      "decisions": [
+        "地表纹理对象身份变化作为重生成判定条件，最多在下次 1 秒周期检查时生效"
+      ],
+      "openItems": [
+        "仅修改 FX subsystem，未编译或操作编辑器",
+        "落叶碰撞与地形 SDF 场的实际表现待验证"
+      ],
+      "systems": [
+        "FX subsystem",
+        "Content 工作目录",
+        "叶子 Niagara（DevelopmentMap）",
+        "风场系统",
+        "地形 SDF"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T16-05-16-01a148e4-caba-7ce2-b84b-8a9850dc52fd",
+      "title": "植被重建验证脚本加固",
+      "summary": "同一落叶与砍草需求的并行子任务，工作集中在重建验证脚本。修改为每 0.1 秒检查旧 Niagara 是否全部失效，最多等待 8 秒实际时间或 5 秒游戏时间，保持断言严格，并让报告输出前后游戏时间、等待时长与残留组件路径。",
+      "work": [
+        "修改植被重建验证脚本的轮询逻辑",
+        "改为每 0.1 秒检查旧 Niagara 是否全部失效",
+        "设置最多等待 8 秒实际时间或 5 秒游戏时间",
+        "在报告中新增前后游戏时间、等待时长与残留组件路径"
+      ],
+      "decisions": [
+        "重建断言保持严格，不因等待超时放宽判定",
+        "同时以实际时间与游戏时间双上限控制等待"
+      ],
+      "openItems": [
+        "语法检查通过，未执行 UE"
+      ],
+      "systems": [
+        "植被重建验证脚本",
+        "Niagara 组件",
+        "FX subsystem"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T16-13-40-01a148ec-7d36-74e3-89cf-91e658406e2c",
+      "title": "落叶割草行为规范敲定",
+      "summary": "通过 grill-me 多轮问答把落叶与割草的行为规范逐条敲定：落叶从树冠附近稀疏飘落、落地沿坡度躺平并可被强风卷起；只有刀能割草，按刀刃实际扫过位置削草；割后留约 25% 短茬并飞出同色碎叶；水面与陆地表现不同。随后准备生产落叶的 PIE 截图捕获脚本。",
+      "work": [
+        "通过 grill-me 问答确定落叶来源、落地与风力交互行为",
+        "确定割草范围按刀刃实际扫过位置判定，仅刀可割断",
+        "确定割草后保留约 25% 短茬并飞出与原草同色碎叶",
+        "确定落叶与草屑落到水面的不同停留表现",
+        "确定割草短茬继续支持燃烧与风场，草被砍产生偏暗碎屑",
+        "编写 CaptureProductionLeavesPIE.py 捕获落地叶簇与空中叶群",
+        "设定输出目录为 Artifacts/FoliageInteractions/"
+      ],
+      "decisions": [
+        "落叶主要从树冠附近持续少量飘落，落地沿地形坡度躺平，微风轻微滑动或翻动、强风可重新卷起",
+        "仅实体刀在有效攻击窗口内按实际扫过位置削草，弓箭与拳头不能割草；走路和闪避只压弯草",
+        "第一版覆盖地表草与芦苇，灌木与树木保持完整",
+        "一次有效挥砍留下原高度约 25% 的短茬，已很短的草不再重复刷粒子",
+        "同一局离岛再回来保留割草痕迹，重新生成地图时恢复",
+        "落叶碰水面短暂漂浮随风漂移再淡出，草屑接触水面更快消失且不贴在池底",
+        "近地挥刀时把刀刃扫过范围向下延伸到脚下草层，高空攻击不割地面、不隔岩石或跨岛切草，且不改变敌人受击判定",
+        "飞出的草屑和落叶先作为视觉粒子，不额外传播火焰"
+      ],
+      "openItems": [
+        "CaptureProductionLeavesPIE.py 已准备但未远程执行"
+      ],
+      "systems": [
+        "Content/Developers/SkyCity/Tools/CaptureProductionLeavesPIE.py",
+        "Artifacts/FoliageInteractions/",
+        "风场系统",
+        "植被 / 地表草与芦苇"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T18-01-41-01a1494f-6059-78b0-bb1b-46e277e53f70",
+      "title": "排查看不到草屑落叶的原因",
+      "summary": "针对“草能割掉但看不到草屑和落叶”的反馈做只读审查，结论主要是被草冠树冠遮挡且有效像素过小，而非粒子 Alpha 为零。指出草屑出生高度仅原草 25%、上抛后仅升高 25–50cm，宽度约 1.5cm 接近亚像素；落叶出生区域在树冠中央且半径仅冠幅 55%，贴地后又被草遮挡。",
+      "work": [
+        "只读审查草屑与落叶粒子不可见的原因",
+        "核算草屑出生高度、上抛速度、阻尼与重力后的实际升高范围",
+        "核算落叶发射区域位置与半径相对冠幅的比例",
+        "核查部分随机种子下 Start 岛无树导致落叶发射器为 0 的情况",
+        "检查渲染器继承的距离裁剪、Cutout、SubImage、VisibilityTag 配置"
+      ],
+      "decisions": [
+        "修正方向为扩展冠缘环带、提高上抛速度、增加草屑宽度",
+        "落叶纹理建议改为暖黄绿/赭黄轻度变化并保持 DefaultLit，避免再乘深绿 Tint 与草混同",
+        "最终验证必须使用普通玩家镜头与完整植被，而非近距离摄影"
+      ],
+      "openItems": [
+        "渲染器继承的距离裁剪、Cutout、SubImage、VisibilityTag 实际资产值尚需检查",
+        "此前落叶截图隐藏了 27 组植被，只能证明材质正常，不能代表新开局体验",
+        "本次未改文件、未调用编辑器远程"
+      ],
+      "systems": [
+        "FX subsystem",
+        "落叶 Niagara",
+        "草屑粒子",
+        "植被渲染器配置"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T18-03-23-01a14950-ef6a-7c03-97fe-fa52e03daad7",
+      "title": "玩家视角植被捕获工具",
+      "summary": "为验证草屑与落叶可见性，新增 CaptureFoliageGameplay.py 捕获脚本。脚本用真实玩家相机视角截图并输出粒子数量、尺寸、屏幕像素估算、透明度与位置的 JSON，不隐藏植被、不移动玩家、不修改风场或游戏相机。",
+      "work": [
+        "新增 Content/Developers/SkyCity/Tools/CaptureFoliageGameplay.py",
+        "提供 start_capture(prefix, offsets) 接口用于按时间偏移捕获",
+        "输出真实玩家相机视角 PNG 与粒子属性 JSON",
+        "提供 FoliageGameplayCapture.bind()、warmup()、sequence()、close() 供测试脚本嵌入真实攻击流程"
+      ],
+      "decisions": [
+        "捕获输出目录定为 Artifacts/FoliageGameplay",
+        "完全不隐藏植被、不移动玩家、不修改风场或游戏相机，且不显示 HUD"
+      ],
+      "openItems": [
+        "语法检查通过，未访问编辑器",
+        "运行时验证交给主代理"
+      ],
+      "systems": [
+        "Content/Developers/SkyCity/Tools/CaptureFoliageGameplay.py",
+        "Artifacts/FoliageGameplay",
+        "FoliageGameplayCapture"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-24T01-13-18-01a169c0-b230-74a3-9714-737e20729969",
+      "title": "L_Tianqiong草地密度与落地检测",
+      "summary": "先解答交互判断范围、高度等配置资产与参数问题，把 L_Tianqiong 草地加密两轮，并排查后台资源占用导致的卡顿。随后按原画调整 L_Tianqiong 地图结构，中间城堡用白模代替。最后修正落地检查逻辑，改为读取 CharacterMovement 的 CurrentFloor。",
+      "work": [
+        "说明交互判断范围对应的配置资产与可调参数",
+        "说明高度判定对应的参数位置",
+        "两次增加 L_Tianqiong 的草地数量以铺满岛屿",
+        "排查后台占用资源导致游戏卡顿的来源",
+        "按用户提供的原画调整 L_Tianqiong 地图结构，中间城堡先用白模代替",
+        "将落地检查改为读取 CharacterMovement 的 CurrentFloor",
+        "在报告里保留两处约 27° 坡面的胶囊中心垂直间距记录"
+      ],
+      "decisions": [
+        "落地检查以 CurrentFloor 确认可站立、实际接触地形与地面距离正常",
+        "采用引擎自身 1.9–2.4cm 的悬浮间距标准，仅加 0.5cm 数值容差",
+        "27° 坡面上的胶囊中心垂直间距只记录，不再当作实际离地距离",
+        "不修改角色参数和地形"
+      ],
+      "openItems": [
+        "草地加密后是否达到预期密度未确认",
+        "后台资源占用的根因未给出最终结论",
+        "本次未执行相关改动"
+      ],
+      "systems": [
+        "L_Tianqiong 地图",
+        "草地生成配置",
+        "CharacterMovement CurrentFloor",
+        "落地/离地检测"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-24T01-16-28-01a169c3-9734-7593-80f8-bd601a0c7f0b",
+      "title": "天穹盆地地形原生改造",
+      "summary": "同一批需求的并行子任务，产出三份原生修改并暂存到 TianqiongBasin/NativeStaging。地形定义新增盆地开关、中心、半尺寸、谷底与山缘高度及合法性检查；地形实现新增中央平坦盆地、宽阔山肩与局部上缘台阶，道路按最近路距单次融合。",
+      "work": [
+        "在 NativeStaging 新增 AscendJourneyTerrainDefinition.h/.cpp 的盆地参数与合法性检查",
+        "修改 AscendJourneyTerrain.cpp 实现中央平坦盆地、宽阔山肩与局部上缘台阶",
+        "实现道路按最近路距 700–2500cm 单次融合",
+        "盆地模式跳过旧固定平台、云海和浮空远岩，保留开关回退旧行为",
+        "编写 Content/Developers/TianqiongBasin/BasinHeight.py 供路点高度与地形一致"
+      ],
+      "decisions": [
+        "盆地改造以开关控制，关闭开关时保持旧行为",
+        "草预算、网格、碰撞和 RVT 实现保持原配置不变",
+        "原生修改暂存到 Content/Developers/TianqiongBasin/NativeStaging/ 而非直接改 Source"
+      ],
+      "openItems": [
+        "45,549 个采样均有限值、中央城堡椭圆验证平坦，但未编译、未启动编辑器、未改实际 Source"
+      ],
+      "systems": [
+        "Content/Developers/TianqiongBasin/NativeStaging/AscendJourneyTerrainDefinition.h/.cpp",
+        "Content/Developers/TianqiongBasin/NativeStaging/AscendJourneyTerrain.cpp",
+        "Content/Developers/TianqiongBasin/BasinHeight.py"
+      ]
+    }
+  ]
+}

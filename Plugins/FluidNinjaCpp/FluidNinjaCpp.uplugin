@@ -6,8 +6,9 @@
   "Description": "Native FluidNinja runtime. Assets retain /Game/FluidNinjaLive paths. Full parity remains under validation.",
   "Category": "FX",
   "CanContainContent": false,
-  "Modules": [{"Name": "FluidNinjaCpp", "Type": "Runtime", "LoadingPhase": "Default"}],
+  "Modules": [{"Name": "FluidNinjaShaders", "Type": "Runtime", "LoadingPhase": "PostConfigInit"}, {"Name": "FluidNinjaCpp", "Type": "Runtime", "LoadingPhase": "Default"}],
   "Plugins": [
+    {"Name": "AscendWind", "Enabled": true},
     {"Name": "Niagara", "Enabled": true},
     {"Name": "NiagaraFluids", "Enabled": true},
     {"Name": "ChaosVehiclesPlugin", "Enabled": true}

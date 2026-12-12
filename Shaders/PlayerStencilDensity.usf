@@ -1,0 +1,29 @@
+#include "/Engine/Public/Platform.ush"
+
+Texture2D<uint2> PlayerStencil;
+float4 ClipOrigin;
+float4 ClipU;
+float4 ClipV;
+float4 StencilRect;
+float2 InvSimSize;
+uint StencilID;
+float Density;
+
+float4 MainPS(float4 Position : SV_Position) : SV_Target0
+{
+    float2 uv = Position.xy * InvSimSize;
+    float4 clipPos = ClipOrigin + uv.x * ClipU + uv.y * ClipV;
+    if (clipPos.w <= 0) discard;
+    float2 screenUV = clipPos.xy / clipPos.w * float2(.5, -.5) + .5;
+    if (any(screenUV < 0) || any(screenUV >= 1)) discard;
+    float2 pos = StencilRect.xy + screenUV * StencilRect.zw;
+    float2 du = ddx(pos) * .25, dv = ddy(pos) * .25;
+    float coverage = 0;
+    [unroll] for (int y = -1; y <= 1; y += 2)
+        [unroll] for (int x = -1; x <= 1; x += 2)
+        {
+            int2 p = int2(clamp(pos + x*du + y*dv, StencilRect.xy, StencilRect.xy + StencilRect.zw - 1));
+            coverage += (PlayerStencil.Load(int3(p,0)) STENCIL_COMPONENT_SWIZZLE) == StencilID ? .25 : 0;
+        }
+    return float4(0, 0, Density * coverage, 0);
+}

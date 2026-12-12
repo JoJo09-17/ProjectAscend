@@ -1,0 +1,672 @@
+{
+  "sessions": [
+    {
+      "id": "rollout-2026-10-22T12-46-13-01a161ee-5d92-7e13-b000-550c0aec3101",
+      "title": "异世界五元素世界观设定与图鉴绘制",
+      "summary": "用户提出魔法五元素异世界构想（精灵/人类/矮人、ARPG+肉鸽+模拟经营、讨伐魔王），要求去掉元素反应、以遗迹地牢做肉鸽、线性金字塔迷宫、魔法卷轴解锁技能、区域按元素划分。代理据此补充设定与怪物设计。",
+      "work": [
+        "撰写五元素世界背景、种族、线性金字塔迷宫结构与地区生态设定",
+        "设计参考《迷宫饭》但避免照搬的纯异世界怪物（史莱姆、哥布林等）",
+        "将全部设定整理进 Content/Developers/WorldAtlas 的图鉴式 HTML 网页",
+        "生成并透明化五元素插图，输出 art/{wind,water,earth,thunder,fire}-transparent.png"
+      ],
+      "decisions": [
+        "不做元素反应机制",
+        "肉鸽玩法承载在沿途遗迹/地牢中",
+        "世界为金字塔结构迷宫，玩家逐层向下、线性推进",
+        "魔法卷轴作为技能解锁载体",
+        "透明插图统一 1536×1024 RGBA，保留原 4×2 格序与裁切坐标，原图不覆盖"
+      ],
+      "openItems": [
+        "网页需改用暗色主题并移除 invert/sepia/screen 以直接使用透明图",
+        "提示词已存 art/prompts-transparent.txt，后续插图仍用内置 imagegen 生成"
+      ],
+      "systems": [
+        "Content/Developers/WorldAtlas/atlas-shell.html",
+        "Content/Developers/WorldAtlas/art/",
+        "Content/Developers/WorldAtlas/art/prompts-transparent.txt"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T12-47-14-01a161ef-4b95-77c1-819e-2df08e9b2e20",
+      "title": "图鉴网页深色异世界主题改造",
+      "summary": "承接同一世界观设定会话，把图鉴 HTML 改成深色异世界风格，同时保留原有全部功能接口并兼容新生成的透明插图。",
+      "work": [
+        "为 atlas-shell.html 套用深墨绿页面、棕色皮革书脊、古铜刻线与暖米色文字",
+        "将卡片、弹窗与输入框全部改为深色配色",
+        "新增 art-fullcolor 类以兼容彩色透明插图"
+      ],
+      "decisions": [
+        "网页整体采用暗色主题，插图直接用透明版原色显示"
+      ],
+      "openItems": [],
+      "systems": [
+        "Content/Developers/WorldAtlas/atlas-shell.html"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T22-02-44-01a163eb-dba3-7250-a3bd-490c619a98bd",
+      "title": "魔法卷轴技能系统落地与弓手蓄力",
+      "summary": "按设定大全文档落地魔法卷轴系统，做成可配置技能槽（技能1/2/3 通过卷轴切换）。扩展各元素卷轴数量、加元素力消耗、改成通关解锁与切系保留配置，并做存档；最后把弓手重击改为纯长按蓄力并支持闪避取消。",
+      "work": [
+        "实现卷轴装备与三个主动技能槽、三个独立被动槽的配置与切换",
+        "将每元素卷轴扩到 10 个（含小垃圾被动技能），并再各加 2 个主动技",
+        "为主动技能接入元素力消耗",
+        "限制每系只能选本元素卷轴，切系后保留相同槽位配置",
+        "实现通关解锁技能与个人存档功能",
+        "把弓手重击改为纯长按蓄力，并加蓄力中与出箭后摇两处闪避取消时点"
+      ],
+      "decisions": [
+        "采用独立 3 个被动槽 + 保留原 3 个主动槽的结构",
+        "每元素只可选自身元素卷轴，禁止跨元素",
+        "技能改为通关解锁，不再开局全解锁",
+        "切换元素后保留同一套技能配置",
+        "主动技命中需消耗元素力",
+        "弓手重击不做旧的连招派生，改为纯长按蓄力",
+        "松弓到离弦的出箭动作不可打断，箭离弦后箭继续飞行并正常命中"
+      ],
+      "openItems": [
+        "从松 Y 到箭离弦的出箭动作仍会完成",
+        "已过 5 项自动化回归与 13 项编辑器实玩脚本检查，实体手柄手感待试玩"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "SpellbookWidget",
+        "弓箭蓄力与闪避取消逻辑",
+        "元素力(GAS)属性"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T22-06-17-01a163ef-1cfd-7c31-8e6c-08edab4c0565",
+      "title": "卷轴系统存档路径与重入保护修复",
+      "summary": "在卷轴系统落地任务中补充个人存档的边界处理与独立存档测试，修复无 Director 地图、写失败重试、与营地初始化抢流程等问题。",
+      "work": [
+        "修复无 Director 地图复用默认持久旅程身份的存档路径",
+        "为建档/迁移写失败增加自动重试并保持坏档保护",
+        "避免与 Director 的初始化或营地到达流程争抢",
+        "新增 4 项独立存档测试，覆盖新路径重入保护"
+      ],
+      "decisions": [
+        "有 Director 时存档不抢初始化或营地到达流程",
+        "现网测试不得触碰个人存档路径"
+      ],
+      "openItems": [
+        "仅静态检查通过，未编译、未运行编辑器"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "持久旅程存档(SaveGame)"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T22-06-55-01a163ef-b01f-7fa1-8f1a-7c8b46c3df86",
+      "title": "法术书界面文案与布局修正",
+      "summary": "为解决法术书面板文字被横向裁切，缩短状态文案并把卷轴类型与状态拆成两行显示。",
+      "work": [
+        "缩短 SpellbookWidget 的状态文案",
+        "将卷轴类型与状态拆为两行布局，保留顶部自动收录说明"
+      ],
+      "decisions": [
+        "卷轴类型与状态分行展示以避免横向裁切"
+      ],
+      "openItems": [
+        "仅修改 SpellbookWidget.cpp，未启动编译"
+      ],
+      "systems": [
+        "SpellbookWidget.cpp"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T22-09-32-01a163f2-14eb-7461-8712-65474ce78e33",
+      "title": "卷轴系统自动化测试脚本补齐",
+      "summary": "为卷轴系统补充元素装备相关的测试脚本验证，覆盖五元素主动装备与换系清空逻辑，并调整截图等待时序。",
+      "work": [
+        "在测试脚本中补齐五元素主动卷轴装备验证",
+        "增加切换元素后清空旧配置的验证",
+        "在未选元素截图前增加 0.2 秒等待"
+      ],
+      "decisions": [
+        "换系时清空未生效配置需被测试覆盖"
+      ],
+      "openItems": [
+        "仅通过 Python 语法与差异检查，未改 C++，不影响编译"
+      ],
+      "systems": [
+        "Scripts 下的卷轴自动化测试脚本"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-27T22-20-16-01a17dbb-b576-7850-9273-8ce4159f9b42",
+      "title": "卷轴清单梳理与元素力消耗补充",
+      "summary": "讲解现有卷轴构成，并为主动技能补元素力消耗、每元素再加两个主动技；随后修复奖励权限相关测试夹具。",
+      "work": [
+        "梳理并向用户说明现有各元素卷轴清单",
+        "为主动技能添加元素力消耗",
+        "每元素各新增 2 个主动技",
+        "在测试夹具中于 Possess 前调用 SetAsLocalPlayerController() 修复奖励权限校验"
+      ],
+      "decisions": [
+        "生产环境的奖励权限检查逻辑保持不改，只调整测试夹具"
+      ],
+      "openItems": [
+        "静态检查通过，需主代理编译并重跑 Ascend.Combat.Progression.RealGASPlayerKillRewards"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "Ascend.Combat.Progression.RealGASPlayerKillRewards 测试",
+        "元素力(GAS)属性"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-13T17-52-37-01a09a2e-dae1-7611-8264-4dea76b33bf7",
+      "title": "FluidNinja 迁移编译与 C++ 重构",
+      "summary": "处理迁移后项目无法用本机引擎编译的插件版本问题，学习流体插件并为每个 feature 写 Markdown，再用 C++ 重构整套系统并新建 C++ 版本蓝图；期间长时间与编译搏斗。",
+      "work": [
+        "解决 FluidNinja 插件的引擎版本兼容问题使项目可编译",
+        "逐个梳理流体插件 feature 并输出 Markdown 文档",
+        "将流体系统用 C++ 重构一遍并新建 C++ 版本蓝图",
+        "排查 PIE 中角色来源重复问题（BP_TopDownCharacter_C_1 与 GameMode 默认 Pawn）"
+      ],
+      "decisions": [
+        "正式项目应由 GameMode 统一生成角色，流体配置放在角色蓝图里",
+        "移除关卡中多余的预放角色，避免改关卡实例改不到实际控制角色"
+      ],
+      "openItems": [
+        "用户中途中断过轮次（turn_aborted），可能有残留后台进程",
+        "编译失败模块若属渲染管线需转交另一会话修复",
+        "本次未修改场景，预放角色清理尚未执行"
+      ],
+      "systems": [
+        "D:\\JoJoEngine\\FluidNinjaLIVE",
+        "BP_AscendPlayerCharacter",
+        "BP_AscendGameMode",
+        "FluidNinja 插件 C++ 模块"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-16T00-20-40-01a09a2e-dae1-7611-8264-4dea76b33bf7_01a0a5de-db67-78f0-a3b0-9d7765cedac4",
+      "title": "2D 侧视水体流体模拟与查询优化",
+      "summary": "分析现有解算器只覆盖烟/火/雾、缺少液体，决定在侧视方向新增 2D 水体模拟并支持点击注水；随后做 Ninja 查询性能优化、采 trace 并出报告。",
+      "work": [
+        "盘点现有流体解算器公式并说明其面向烟、火、雾",
+        "规划并实现 2D 侧视水体流体模拟，支持像烟/火预设那样鼠标点击注水",
+        "提交优化前快照到 origin/main（f5920fc）",
+        "编译后完成 39 次采集，记录 18 组末帧缓冲与输入历史一致性",
+        "编写 Docs/FluidNinjaQueryOptimizationReport.md 并制作交互对照图"
+      ],
+      "decisions": [
+        "水体模拟按侧视 2D 方案实现，复用现有预设注入交互",
+        "以多次采集比对末帧缓冲与输入历史的一致性作为正确性判据"
+      ],
+      "openItems": [
+        "多点压力场景游戏线程耗时下降约 58%~61%，但整帧耗时没有稳定改善",
+        "新优化与报告仅在本地，尚未再次推送到远程"
+      ],
+      "systems": [
+        "D:\\JoJoEngine\\FluidNinjaLIVE",
+        "ProjectAscend/Docs/FluidNinjaQueryOptimizationReport.md",
+        "FluidNinjaPresetAsset 与模拟材质",
+        "Ninja 查询/采样代码"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-20T21-35-19-01a0bf07-44cb-7cd2-b6c6-9a5229ab7640",
+      "title": "粒子写入 RT 空间转换与武器挂点排查",
+      "summary": "敌人死亡掉落的 NS_Bonfire_Projectile 火焰粒子写入 RT 时空间转换错误，总是画在 RT 中心；排查资产侧原因并处理火焰整体向右下偏移的问题，最后定位武器挂点骨骼。",
+      "work": [
+        "排查 NS_Bonfire_Projectile 写入 RT 的空间转换，定位落点恒在画布中心的原因",
+        "分析 Continuous Interaction with Owner Actor 与 Niagara 写入两条路径的差异（含 Velo Offset X/Y）",
+        "排查火焰统一向右下偏移的参数来源",
+        "查明武器为独立 Static Mesh 挂在角色 hand_r 上，给出刀光 Notify 的 Socket 配置"
+      ],
+      "decisions": [
+        "刀光 Notify 的 Socket Name 填 hand_r 并勾选 Attached，该字段也接受骨骼名",
+        "实际生成武器使用的是 Weapon Attachments 的 hand_r，而非 Weapon Bone = Gameplay_hand_r 字段",
+        "Velo Offset X/Y 已置 0，但不是偏移的唯一来源"
+      ],
+      "openItems": [
+        "把 Velo Offset X/Y 改成 0 后火焰仍统一向右下偏移，根因未闭环",
+        "挂到 hand_r 后的刀光位置与朝向仍需调 Offset（武器自身还有额外偏移）",
+        "条带特效如何挂武器尚未落地"
+      ],
+      "systems": [
+        "NS_Bonfire_Projectile",
+        "Content/ArtAsset/Character/HellGirl/Gameplay/Configuration/DA_Saber_HellGirl",
+        "FluidNinja 画布 RT 与 WriteParticlesToPlayerCanvas",
+        "刀光 Notify"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-28T16-28-37-01a0bf07-44cb-7cd2-b6c6-9a5229ab7640_01a0e721-5adf-7b11-833f-0b9de1e24634",
+      "title": "武器条带挂载与 Ninja DA 参数讲解",
+      "summary": "把普通条带 Niagara 挂到武器上并在预览中显示武器，改为按 socket 配置；处理粒子写入 Ninja 的粒子感过重问题；最后面向美术逐项讲解 Ninja DA 参数。",
+      "work": [
+        "实现普通条带 Niagara 挂载到武器，并在预览界面中显示武器",
+        "把火元素武器 trace 点配置从骨骼改为 socket 方式",
+        "排查“绑定成功但没有画出火焰”的写入链路",
+        "系统讲解 Ninja DA 的 33 个数值参数、橡皮擦开关、两张纹理与附加信息字段"
+      ],
+      "decisions": [
+        "挂载配置统一改为配置 socket",
+        "Ninja DA 决定流体怎么动与留存，输出材质决定外观；Niagara 画入 → Ninja 模拟 → 输出材质显示为三段链路",
+        "同一主角画布内的粒子共用一套模拟参数，改 DA 会影响整张画布",
+        "Brush Hardness 在 C++ 转发时上限限制为 1",
+        "Brush Rnd 目前只实现了保存与加载，未真正驱动笔刷位置随机"
+      ],
+      "openItems": [
+        "绑定成功但火焰未绘制的问题在本次未验证解决",
+        "外部 Niagara 写入的落笔大小/边缘软硬需在 Niagara 端调整，DA 笔刷参数不自动生效",
+        "条带粒子感过重需在写入端衰减/噪声上继续调"
+      ],
+      "systems": [
+        "FluidNinjaPresetAsset(DA)",
+        "WriteParticlesToPlayerCanvas 写入路径",
+        "武器 Socket 采样笔刷",
+        "条带 Niagara 系统"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-29T15-05-32-01a0ebfb-a54c-7721-b7b8-5a615d3bd85a",
+      "title": "植被燃烧系统与场景级流体画布",
+      "summary": "拓展物理效果使植被可被点燃，架构上改为维护独立的场景 Ninja 组件而非角色画布；反复调整点燃草地表现（位置对齐、着色方式、粒子作为模拟源），并修复碎片粒子发射源。",
+      "work": [
+        "搭建植被燃烧系统：场景级 Ninja 模拟组件 + 草地材质燃烧表现 + 粒子写入作为模拟源",
+        "将燃烧绘制从角色 Ninja 组件迁移到独立场景组件以保证鲁棒性并为后续破碎出烟预留",
+        "修正场景绘制位置与草位置不对齐、以及把草地整片染红的问题",
+        "给草 shader 改为 perlin mask 边缘提亮而非整体染色",
+        "修复雷电碎片粒子仍从角色手上发射的问题，改为从武器 Socket_4 上的组件发射"
+      ],
+      "decisions": [
+        "燃烧不使用角色 Ninja 组件绘制，避免与元素属性（如风）冲突",
+        "场景画布不朝向摄像机，改为 Z 轴朝上",
+        "粒子只作为传入 Ninja 的模拟源，不用 Niagara 直接做火苗",
+        "草燃烧观感参考《塞尔达》，用 perlin mask 做边缘提亮",
+        "碎片粒子停用内部覆盖发射位置的网格采样，改为挂在武器 Socket_4 组件上"
+      ],
+      "openItems": [
+        "平面穿插问题暂未解决（后续会话中用户要求先关闭生成 ninja 逻辑）",
+        "燃烧范围与挥刀范围的精确对齐仍未完成",
+        "破碎中出烟为后续规划，尚未开始"
+      ],
+      "systems": [
+        "场景 Ninja 模拟组件",
+        "草地 Shader / perlin mask",
+        "雷电碎片 Niagara（Socket_4）",
+        "武器挂点 Socket"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-07T18-39-34-01a115f2-799d-72c2-b381-f64dae1d4942",
+      "title": "流体系统深度写入可行性方案",
+      "summary": "评估现有流体系统是否支持深度写入，并按三种用途（后处理识别、体积烟自身深度、写入主 SceneDepth）分别给出改动范围与代价。",
+      "work": [
+        "梳理深度写入的三档需求与对应改动面",
+        "给出 CustomDepth/CustomStencil 方案及其对 TraceMesh、DepthSlicerComponent 等组件的覆盖要求",
+        "提出扩展 Raymarch 输出累计不透明度阈值位置、生成独立 FluidDepth 缓冲的方案",
+        "说明 Masked 深度代理或独立深度 Pass 写入 SceneDepth 的复杂度"
+      ],
+      "decisions": [
+        "首选方案：保留现有半透明显示，增加独立 FluidDepth + 覆盖率输出",
+        "仅需平面轮廓或简单描边时先做 CustomDepth 即可",
+        "现有流体求解器基本不用改，主要改输出材质与渲染部分",
+        "直接写 SceneDepth 需处理写入时机，避免遮挡后景与自读深度"
+      ],
+      "openItems": [
+        "体积烟使用相机平面，不能把该平面深度当作烟雾内部位置",
+        "半透明 CustomDepth 路径按不透明度阈值裁剪，稀薄烟雾边缘需检查",
+        "深度随密度变化的跳变需要控制"
+      ],
+      "systems": [
+        "Raymarch 输出材质",
+        "DepthSlicerComponent / TraceMesh",
+        "CustomDepth/CustomStencil 渲染路径"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T14-13-45-01a1487e-b4e0-7651-b227-eb10c8923934",
+      "title": "SkyCity 火元素挥刀掉帧与燃烧系统降级",
+      "summary": "排查选择火元素后在 SkyCity 挥刀严重掉帧的 trace，做性能优化；用户要求先关闭燃烧系统的 Ninja 生成只保留材质效果，并让燃烧范围对齐挥刀范围、柔化砍草过渡。",
+      "work": [
+        "分析用户录制的 trace 定位火元素挥刀掉帧热点并修复",
+        "关闭燃烧系统中生成 Ninja 的逻辑，保留材质燃烧效果",
+        "从角色风场组件取信息以修正挥刀范围与燃烧范围对齐",
+        "排查砍草后过渡回风力过硬是否因风场 RT 被直接清空",
+        "加载 SkyCity 预览并定位入口区域，生成 13 个房间"
+      ],
+      "decisions": [
+        "暂停燃烧系统的 Ninja 生成，仅保留材质燃烧，规避平面穿插问题",
+        "风场/挥刀范围信息以角色风场组件为数据源",
+        "SkyCity 为程序生成场景，预览组件是临时对象不随地图保存，需手动 Build Preview"
+      ],
+      "openItems": [
+        "挥刀范围与燃烧范围对齐问题仍未解决",
+        "砍草风力过渡过硬是否由风场 RT 清空导致待确认",
+        "燃烧效果增多后帧数仍会骤降，需继续优化"
+      ],
+      "systems": [
+        "SkyCity / BP_SkyCityDungeon",
+        "HISM 植被与燃烧材质",
+        "角色风场组件与风场 RT",
+        "Trace/性能分析"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T14-22-25-01a14886-a31e-76b1-af62-8693978e0045",
+      "title": "环境空间查询回归测试补充",
+      "summary": "针对火元素挥刀掉帧任务中的环境空间查询与暴露统计实现，补充几何、暴露与刷新三组回归测试并做边界审查。",
+      "work": [
+        "编写 Geometry 测试：高植被、旋转刀刃弧线、负坐标边界、球形精确筛选与宽范围查询",
+        "编写 Exposure 测试：同网格多植被与手动燃料只累计一次暴露，多个插值姿态不重复加热",
+        "编写 Refresh 测试：植被移动、重排、删除、添加、销毁及手动燃料引用计数与重新注册",
+        "审查主实现边界与索引逻辑"
+      ],
+      "decisions": [
+        "实例原地缩放或换网格后高度缓存不更新属既有问题，按约定不扩大修改范围"
+      ],
+      "openItems": [
+        "测试需等待主任务编译运行",
+        "实例缩放/换网格后高度缓存失效仍为已知遗留问题"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Environment/Tests/AscendEnvironmentSpatialQueryTests.cpp",
+        "环境空间查询与植被暴露索引"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T20-13-50-01a149c8-5e7c-7961-b69d-aa15f8250913",
+      "title": "移植 Slime 组件并新增史莱姆敌人",
+      "summary": "把 D:\\Quark\\SIM\\SIM 工程里的 slime component 搬进项目并新增 slime 敌人类型，随后处理打不到、物理影响、粘稠度、跳跃移动、材质与平面感，以及场景草地/光照/风场统一。",
+      "work": [
+        "移植 SIM 工程的 slime component 并在项目中新增 slime 敌人类型",
+        "修复角色砍不到史莱姆的碰撞/受击问题",
+        "为史莱姆接入角色攻击造成的物理影响",
+        "调高粘稠度避免史莱姆轻易散开",
+        "把移动逻辑从持续移动改为跳跃式移动",
+        "统一场景草地模型、材质、地面取色与白天光照，并换回 SkyCity 原有 Wave 风场 DA"
+      ],
+      "decisions": [
+        "史莱姆采用跳跃而非连续移动的行为模式",
+        "草地与光照必须与 SkyCity 一致",
+        "风场直接引用 SkyCity 原来的 Wave 风场 DA 与当前参数"
+      ],
+      "openItems": [
+        "跳跃时出现的平面怪表现需继续处理",
+        "已实机确认草浪与风场跟随、14 项回归通过，天穹庭已保存并打开"
+      ],
+      "systems": [
+        "D:\\Quark\\SIM\\SIM slime component",
+        "SkyCity 草地/光照/风场",
+        "BP_ 史莱姆敌人",
+        "天穹庭地图"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T20-16-20-01a149ca-a88d-7711-8e95-46776fc64b00",
+      "title": "SkyCity 静态地形碰撞只读审查",
+      "summary": "针对 SkyCity 静态地形范围做只读审查，核对 CPU/GPU 的 SurfaceOnly、法线与坐标转换一致性，并修复高速碎块目标地形查询遗漏。",
+      "work": [
+        "核对 CPU/GPU 的 SurfaceOnly、法线及世界/模拟坐标转换一致性",
+        "确认接缝不会沿三角形侧面横推粒子",
+        "修复高速碎块目标地形查询遗漏",
+        "补充接缝、反向索引、深穿透、岛间空隙与缓存失效测试"
+      ],
+      "decisions": [
+        "地形深度有限，不能当作通用 CCD 使用"
+      ],
+      "openItems": [
+        "局部高密度三角形成本偏高",
+        "可进入编译及真实落地、切割回归验证"
+      ],
+      "systems": [
+        "SkyCity 静态地形碰撞",
+        "碎块/切割系统地形查询"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T20-16-42-01a149ca-fd12-70f1-a44b-383020d23d6c",
+      "title": "PMC 地形碎块碰撞修正",
+      "summary": "修复碎块在复杂 PMC 地形上的碰撞处理，改为使用缓存的局部真实三角形并只沿顶面修正，同时修正远碎块检测范围。",
+      "work": [
+        "为复杂 PMC 地形缓存局部真实三角形并只沿顶面修正碰撞",
+        "修正远距离碎块检测范围",
+        "新增定向回归测试并做静态检查与独立数学检查"
+      ],
+      "decisions": [
+        "不把整座岛当作实体盒处理，改用局部真实三角形"
+      ],
+      "openItems": [
+        "已停止编辑，等待根任务完成增量构建与实机验收"
+      ],
+      "systems": [
+        "PMC 地形",
+        "碎块碰撞/检测代码"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-17T20-16-52-01a149cb-25db-7532-9c3e-ef17e072b75a",
+      "title": "Slime SkyCity PIE 验证脚本编写",
+      "summary": "为史莱姆在 SkyCity 的表现编写 PIE 自动化验证脚本，覆盖自然生成、地面与 GPU 统计、截图、跳跃落地与切割碎块穿地检查。",
+      "work": [
+        "编写 Scripts/VerifySlimeSkyCityPIE.py 并做语法检查",
+        "覆盖真实 SkyCity 自然生成数量动态记录、地面与 GPU 统计、主视口截图",
+        "加入跳跃落地与切割碎块穿地检查，结束时仅退出 PIE 保留编辑器"
+      ],
+      "decisions": [
+        "实际生成数量采用动态记录而非固定期望值",
+        "脚本结束时只退出 PIE，不关闭编辑器"
+      ],
+      "openItems": [
+        "脚本尚未实际运行"
+      ],
+      "systems": [
+        "Scripts/VerifySlimeSkyCityPIE.py",
+        "SkyCity / 史莱姆"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-20T21-59-46-01a1599c-6fc3-7ca1-bb96-ee8212222ee8",
+      "title": "肉鸽流派系统设计与冻结地形改动",
+      "summary": "在能耗评估后讨论项目作为肉鸽游戏最核心的流派系统，用 grill-me 技能做需求拷问，确定先做 Saber 流派；后续按要求冻结地形代码与测试不再修改。",
+      "work": [
+        "回答消耗增加幅度问题",
+        "评估项目作为肉鸽游戏最需要改进的方向，指认流派系统为核心",
+        "用 grill-me 技能对流派系统设计做需求拷问与收敛",
+        "确认地形相关代码与测试保持冻结"
+      ],
+      "decisions": [
+        "优先制作完整的流派（build）流程",
+        "流派需按元素与职业区分，首版只做 Saber",
+        "地形代码与测试保持冻结，不再修改"
+      ],
+      "openItems": [
+        "五元素 × 各职业的流派内容尚未展开"
+      ],
+      "systems": [
+        "流派(Build)系统",
+        "Saber 职业",
+        "SkyCity 地形"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-20T22-00-05-01a1599c-ba33-7010-8a79-563bc636a639",
+      "title": "流派流程脚本与菜单代码复核",
+      "summary": "在流派系统落地中复核 Python 反射调用与菜单/单层 Boss 路线/Finish 资产检查，确认无必然失败项并上报两处时序风险。",
+      "work": [
+        "复核 Python 反射调用与 definition.validate() 的 bool+out 返回语义",
+        "复核菜单索引、单层 Boss 路线、API 名称与 Finish 资产检查",
+        "向主代理上报两处时序风险"
+      ],
+      "decisions": [
+        "definition.validate() is not None 写法正确：成功返回 FText、失败返回 None",
+        "本轮不改文件、不运行 UE"
+      ],
+      "openItems": [
+        "切图按键延迟释放可能跨过地图切换，导致旧 World 的 key-up 被拒绝",
+        "构造函数修改 QA CDO 后若启动断言失败，尚未进入正常 finish() 清理"
+      ],
+      "systems": [
+        "流派流程自动化脚本",
+        "菜单/关卡切换逻辑",
+        "Finish 资产校验"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-20T22-14-25-01a159a9-d81d-7c13-be82-df0283a4f29b",
+      "title": "火系 Saber 流派规则敲定与实现",
+      "summary": "通过多轮提问敲定火系 Saber 流派细节：每局主修单元素、沿用基础操作改变打法、开局给核心、清房三选一、轻击积余烬重击引爆，并确定 12 常规 + 3 质变升级规模。随后修复 Journey 地牢元素恢复与候选缓存。",
+      "work": [
+        "用多轮提问固化流派设计：主修元素、交付范围、操作手感、首个元素、起步方式、升级来源",
+        "确定火系核心循环与升级池规模（12 常规 + 3 质变）",
+        "修复 Journey 地牢先恢复元素再筛选并缓存构筑候选，恢复失败继续重试",
+        "保证已激活构筑不受恢复失败影响"
+      ],
+      "decisions": [
+        "每局只主修一个元素，围绕它做多种升级组合",
+        "首版先完成一个元素及完整流程，而非一次做五系",
+        "沿用 Saber 现有轻重连招、闪避、旋转、居合与大招，通过改变用途与衔接形成差异",
+        "开局直接给予该元素基础核心能力",
+        "每个战斗房首次清理后暂停给三选一升级，回访不重复领奖",
+        "首个元素选火系",
+        "火系核心循环：轻击叠余烬、重击引爆，技能通过升级与余烬联动",
+        "余烬规则：每敌独立层数，轻击有效命中叠 1 层，上限 5 层，6 秒不续消失；重击命中至少 3 层敌人时消耗全部余烬造成小范围爆炸；余烬本身不持续扣血，爆炸不触发叠层或连锁引爆",
+        "火系升级自由混搭，仅强力质变设前置，不在首次选择时锁死路线",
+        "升级包含传播、保留层数、技能叠层、引爆回能等新机制，常规升级最多 2 级、质变只拿一次",
+        "精英房在满足前置时保证至少一个质变选项，不出未满足前置/已满级/职业无效选项",
+        "流派需保留拓展性，火系以后可能不止一套流派",
+        "层数、持续时间与伤害均放在 DA 中可调"
+      ],
+      "openItems": [
+        "五系其余元素的流派尚未实现",
+        "校验/修复完成后未运行 UE 或构建"
+      ],
+      "systems": [
+        "Journey 地牢与构筑候选缓存",
+        "Saber 火系流派与余烬机制",
+        "升级/质变 DA 配置",
+        "SkyCity 首版闭环(开局、升级、流派查看、Boss 结算、重开)"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T21-51-55-01a163e1-f7d0-7493-b735-d0bbe6b026b9",
+      "title": "桥面地形与主路衔接修正",
+      "summary": "针对地形与草地丑的问题做最后修正：降低桥下地面避免穿出桥面，并让主路连续穿过所有路线节点。",
+      "work": [
+        "将桥下地面降至桥面以下 20cm，桥端外延一个网格平滑衔接",
+        "让主路连续穿过所有路线节点，取消节点缺口与淡出，仅保留支路末端淡出",
+        "补充实际岸面净空与主路节点覆盖测试，保留桥岸连续行走高度检查"
+      ],
+      "decisions": [
+        "桥下地面低于桥面 20cm，防止插值高点穿出桥面",
+        "只在支路末端保留淡出"
+      ],
+      "openItems": [
+        "未新增内容或改变布局，待编译验证"
+      ],
+      "systems": [
+        "Journey 地形生成（桥、主路）",
+        "地形相关测试"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T21-52-13-01a163e2-3d66-7412-8407-7f1969b941c5",
+      "title": "桥头高度与植被排除只读复核",
+      "summary": "只读复核桥头区域发现查询高度偏低与桥头草遮路两项问题，并确认 HISM 植被重建无累积泄漏。",
+      "work": [
+        "定位桥面与保留陆地重叠时 LocalGround 返回下沉桥面、实际碰撞却是更高陆地的问题",
+        "指出道路在距桥 1800cm 内扩到桥宽，植被排除仍用普通路宽且需同步过渡",
+        "核查 HISM 构建流程无实例累积与旧实例残留"
+      ],
+      "decisions": [
+        "植被重建采用先清实例、缓存与树，再批量加入并同步重建，不做逐帧生成",
+        "桥头 1800cm 内植被排除宽度需与路面扩宽同步"
+      ],
+      "openItems": [
+        "桥头查询高度偏低已通知并由父线程安排修复",
+        "当前地图候选约 30 万格、实例上限 10 万",
+        "本轮未修改文件"
+      ],
+      "systems": [
+        "LocalGround 地形高度查询",
+        "HISM 植被生成与排除",
+        "Journey 道路/桥"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T21-52-25-01a163e2-6b63-71d1-98d3-f4f3d161306a",
+      "title": "崖壁观感与草簇落地复核",
+      "summary": "复核新草地与小路的剩余视觉问题，判定崖壁发黑的主因是法线跨过 Toon 漫反射阈值，并指出岩壁缺纹理、草簇边缘悬空。",
+      "work": [
+        "分析 ToonDetailScale 作用范围，判断其非崖壁发黑主因",
+        "建议仅对岩壁调 ToonProfile 或换柔和阴影档",
+        "建议复用现有岩石贴图做世界三平面投射补层理与裂隙",
+        "定位草簇只验证中心落地导致桥侧崖边悬空草片"
+      ],
+      "decisions": [
+        "ToonDetailScale=.02 只控制艺术高光与轮廓光，与崖壁光滑发黑无关",
+        "草簇边缘退让约一个簇半径即可，不需继续增加草总量"
+      ],
+      "openItems": [
+        "岩壁缺岩层纹理与法线，看起来像光滑裙边",
+        "四圈崖面法线跨 Toon 漫反射阈值造成的黑带待处理"
+      ],
+      "systems": [
+        "SkyCity Toon 材质（ToonProfile / ToonDetailScale）",
+        "岩壁贴图三平面投射",
+        "草地簇生成"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T23-19-37-01a16432-41fe-7e23-acee-eb2f08ee6510",
+      "title": "Journey 地形复用 SkyCity 草地与风场",
+      "summary": "为 Journey 地形补充 SkyCity 的 wave 风场草地，通过原生 C++ 接入复用源 DA 的草 mesh、材质、高度宽度与阴影，并绑定 RVT 保持风场自动绑定。",
+      "work": [
+        "在 AscendJourneyTerrainDefinition.h 新增可选 SkyCityVisualSource 与 Python 属性 sky_city_visual_source",
+        "修改 AscendJourneyTerrain.h/.cpp 复用源 DA 的草 mesh、材质映射、高度、宽度及阴影",
+        "复用 SkyCity 相同 6000/8500cm 剔除距离",
+        "原 Ground MID 仅关闭 SkyIslandIntegratedPaths，同一材质供可见地面与 RVT 静态代理使用，草 MID 绑定该 RVT",
+        "新增 transient 组件保证重建清理，空源 DA 维持原行为"
+      ],
+      "decisions": [
+        "草地视觉直接复用 SkyCity 源 DA，不复刻参数",
+        "剔除距离与 SkyCity 一致取 6000/8500cm",
+        "新组件均为 transient，重建时清理；空源 DA 保持原行为",
+        "地形拓扑、道路、桥、树木不改，不增加草实例预算"
+      ],
+      "openItems": [
+        "未操作编辑器、未编译，需继续编译与 PIE 验证"
+      ],
+      "systems": [
+        "AscendJourneyTerrainDefinition.h",
+        "AscendJourneyTerrain.h/.cpp",
+        "JourneyGrass / JourneyMeadowRVT / JourneyMeadowRVTWriter",
+        "SkyCity 草地 DA 与风场"
+      ]
+    },
+    {
+      "id": "rollout-2026-11-10T23-06-53-01a1c5ff-6ac8-78d3-ab0d-f4509368c2a2",
+      "title": "角色 Mask 作为流体模拟输入",
+      "summary": "设计并实现以玩家相机为准、类似 stencil 把角色轮廓扣出作为流体模拟 input 的新绘制方法，希望轮廓内持续生烟且解算参数仍以 preset 为准；不走 RenderTarget 而直接写 VelocityDensityBuffer。",
+      "work": [
+        "讨论角色 mask 作为流体输入的多种方案并收敛到 stencil 式轮廓抠取",
+        "确立以玩家相机为视角、mask 只作为输入、解算参数仍按 preset",
+        "把 mask 写入材质的 VelocityDensityBuffer 而非走 RenderTarget 路线",
+        "复现蓄力箭火迹不可见问题并统计独立火迹图层亮度分布",
+        "把箭走过的线段直接写入流体密度通道作为替代修复"
+      ],
+      "decisions": [
+        "角色 mask 以玩家相机为准",
+        "解算参数一律以 preset 为准，mask 仅作 input",
+        "实现走材质内 VelocityDensityBuffer 写入，不走 RenderTarget"
+      ],
+      "openItems": [
+        "蓄力箭飞行时独立火迹图层亮度超过 0.1 的像素为 0 个，即使捕获组件存在也看不到火",
+        "改用线段直写密度后需在同一把弓、同一镜头下复测"
+      ],
+      "systems": [
+        "FluidNinja 模拟材质 VelocityDensityBuffer",
+        "角色 Mask/Stencil 抠取",
+        "弓箭蓄力火迹捕获组件"
+      ]
+    }
+  ]
+}

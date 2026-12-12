@@ -42,4 +42,28 @@ bool FFluidNinjaWaterObstaclesTest::RunTest(const FString&)
     TestTrue(TEXT("Explicit drain removes water"), Grid.TotalMass() < Added);
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFluidNinjaFlipSourceTest, "FluidNinja.Water2D.FLIP.SourceMotionAndExpiry", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FFluidNinjaFlipSourceTest::RunTest(const FString&)
+{
+    FFluidNinjaWaterGrid Grid;
+    Grid.Initialize(32, 24, 2, FVector4(0,0,0,0), {FVector4(.6,0,.7,1)});
+    auto Step = [&]() { Grid.StepFlip(1.f/120, 0, .2f, 16, .96f, .8f); };
+    Step();
+    TestEqual(TEXT("Dry until input"), Grid.TotalMass(), 0.0);
+    Grid.Inject(FVector2D(.35,.5), .06f, .8f, FVector2D(3,0));
+    const double Initial = Grid.TotalMass();
+    TestTrue(TEXT("Source creates water"), Initial > 0);
+    for (int32 I=0; I<45; ++I) Step();
+    TestTrue(TEXT("Mass preserved before fade"), FMath::IsNearlyEqual(Grid.TotalMass(), Initial, .0001));
+    double WeightedX = 0;
+    for (int32 K=0; K<Grid.Mass.Num(); ++K)
+    {
+        WeightedX += Grid.Mass[K] * ((K%Grid.Width)+.5);
+        if (K%Grid.Width >= 19 && Grid.Mass[K] > 0) AddError(TEXT("Water crossed solid wall"));
+    }
+    TestTrue(TEXT("Moves after input stops"), WeightedX > Initial * .36 * Grid.Width);
+    for (int32 I=0; I<80; ++I) Step();
+    TestEqual(TEXT("Released water expires"), Grid.TotalMass(), 0.0);
+    return true;
+}
 #endif

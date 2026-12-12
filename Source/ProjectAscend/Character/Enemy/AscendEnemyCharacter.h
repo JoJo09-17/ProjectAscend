@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Character/Base/AscendCharacterBase.h"
+#include "Combat/Progression/AscendCharacterProgressionDefinition.h"
 #include "AscendEnemyCharacter.generated.h"
 
 UENUM(BlueprintType)
@@ -22,11 +23,21 @@ class PROJECTASCEND_API AAscendEnemyCharacter : public AAscendCharacterBase
 public:
 	AAscendEnemyCharacter();
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Enemy Setup", meta=(DisplayPriority="0"))
+	TObjectPtr<class UAscendEnemyCharacterProfile> EnemyProfile;
+	virtual UAscendCharacterProfile* GetResolvedCharacterProfile() const override;
+	virtual bool ApplyCharacterProfile() override;
 	virtual void BeginPlay() override;
-	void HandleDamageReaction(AActor* DamageSource,const FHitResult* Hit = nullptr);
+	virtual bool CanGrantCharacterRewards() const { return bGrantsCharacterRewards; }
+	/** Profiles set the default; an encounter may promote its elite/leader after spawning. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Enemy Setup|Rewards") bool bGrantsCharacterRewards = true;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Enemy Setup|Rewards") EAscendProgressionRewardKind CharacterRewardKind = EAscendProgressionRewardKind::Normal;
+	virtual void HandleDamageReaction(AActor* DamageSource,const FHitResult* Hit = nullptr);
+	/** Surface weight applied to the attacker's existing hit feedback. */
+	virtual float GetReceivedHitFeedbackScale() const { return 1.f; }
 	void EmitHitEffects(UAnimSequenceBase* Animation,int32 InstanceID,class UAscendImpactFXProfile* Override,bool bVFX,bool bDecal);
-	UFUNCTION(BlueprintPure, Category="Combat|HitReaction") bool IsHitReacting() const { return ActiveHitMontage.IsValid(); }
-	UAnimMontage* SelectHitReaction(const FVector& SourceLocation) const;
+	UFUNCTION(BlueprintPure, Category="Combat|HitReaction") virtual bool IsHitReacting() const { return ActiveHitMontage.IsValid(); }
+	virtual UAnimMontage* SelectHitReaction(const FVector& SourceLocation) const;
 	UAnimMontage* GetActiveHitMontage() const { return ActiveHitMontage.Get(); }
 	/**
 	 * Plays the profile's HitReactionMaterial on this enemy's mesh and returns its handle, or
@@ -55,6 +66,8 @@ public:
 	float GetMeleeAttackCooldown() const { return MeleeAttackCooldown; }
 
 private:
+	FGuid CharacterRewardReceipt;
+	UFUNCTION(NetMulticast, Reliable) void MulticastDamageMaterial();
 	UFUNCTION(NetMulticast, Reliable) void MulticastHitReaction(UAnimMontage* Montage,FVector HitPoint,FVector HitNormal,FVector ProjectileDirection);
 	friend class FAscendEnemyHitReactionTest;
 	FVector HitEffectPoint = FVector::ZeroVector;
@@ -69,6 +82,9 @@ private:
 	int32 HitReactionMaterialHandle = 0;
 
 protected:
+	virtual void HandleOutOfHealth(const FAscendAttributeSetExecutionData& ExecutionData) override;
+	/** Procedural enemies can supply a reaction layer without a melee animation profile. */
+	virtual class UAscendMaterialController* GetHitReactionMaterial() const;
 	virtual void InitializeGAS() override;
 	virtual void HandleDeathFinished() override;
 	virtual void HandleDeathStarted() override;

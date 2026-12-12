@@ -1,0 +1,515 @@
+{
+  "sessions": [
+    {
+      "id": "rollout-2026-09-26T23-33-25-01a0de59-8b99-7303-b3ea-d1f1e77ad2c4",
+      "title": "Saber 居合与大招技能接入",
+      "summary": "为 saber 制作第二个居合斩技能与 RB 大招，并给技能1补 CD。期间排查 HUD 与构建阻塞，最终 UBT 构建通过，未改动共享文件。",
+      "work": [
+        "接入 AS_Combo_Attack_02_04_Seq 作为 LB 居合斩技能动画",
+        "接入 17_Power_Attack 作为 RB 大招动画",
+        "修复 HUD 的 .Get() 类型推导、公开输入映射查询及 printf 括号问题",
+        "确认最新 UBT 构建结果为 Succeeded"
+      ],
+      "decisions": [
+        "居合斩消耗 20 点元素值、CD 5 秒，绑定手柄 LB",
+        "大招消耗 100 点元素值、CD 10 秒，绑定手柄 RB",
+        "技能1同步加上 5 秒 CD"
+      ],
+      "openItems": [
+        "未记录实机手感与元素值扣除验证结果"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "/Game/ArtAsset/Animations/Katana_Animations/Animations/Sequence2/02_Attack/01_Version_01/02_Combo_Attack_02",
+        "/Game/ArtAsset/Animations/Katana_Animations/Animations/Sequence2/02_Attack/01_Version_01/17_Power_Attack"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-26T23-35-56-01a0de5b-d899-7870-83e5-6dab757b1bbb",
+      "title": "居合与大招 Power IK 修复",
+      "summary": "同一技能的续作，重点修复 Power IK 并完成完整资产验证，采样频率与误差达标，Setup、Verifier 与文档同步。",
+      "work": [
+        "修复并保存 Power IK，完成完整资产验证后释放 remote",
+        "对居合资产做 240 Hz 采样验证，误差 0.7295 cm / 0.9887°",
+        "对大招资产做 720 Hz 采样验证，误差 0.5629 cm / 0.2482°",
+        "将修复集成进 Setup，并同步 Verifier 与 SkillSlots.md",
+        "核对普通攻击、武器、输入映射及技能配置"
+      ],
+      "decisions": [
+        "居合 IK 验证采样率定为 240 Hz，并要求无平面漂移",
+        "大招 IK 验证采样率定为 720 Hz，源 Root Motion 保持一致"
+      ],
+      "openItems": [
+        "报告写入 Saved/SaberIaidoPowerAssetsVerification.json，未记录实机手感结论"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "Saved/SaberIaidoPowerAssetsVerification.json",
+        "Docs/SkillSlots.md"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-26T23-36-52-01a0de5c-b4ac-71a3-a769-1d138f5e540d",
+      "title": "规避单帧时间上限的测试修正",
+      "summary": "同一技能任务的测试修正，改为分帧推进 5.01 秒以避开引擎单帧时间上限，并补充原因注释。",
+      "work": [
+        "修正测试时间推进方式，分 51 帧推进 5.01 秒",
+        "为分帧推进补充原因注释"
+      ],
+      "decisions": [
+        "测试采用 51 帧推进 5.01 秒，避开引擎单帧时间上限"
+      ],
+      "openItems": [
+        "本次未编译，也未操作编辑器"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat 相关测试代码"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-27T17-37-25-01a0e239-fa3b-7323-9f9c-b970348ef318",
+      "title": "Blender 角色导入与材质重定向",
+      "summary": "从网盘 Blender 包导入 6 套独立角色骨骼到 ArtAsset/Character，基于既有母材质建材质实例与贴图，做重定向与头发方案讨论，并处理连招提示 UI 与 Trail 转 Niagara。",
+      "work": [
+        "从 E:\\BaiduNetdiskDownload 拆出 6 套角色骨骼并导入 Content/ArtAsset/Character",
+        "基于 /Game/ArtAsset/Shaders/MaterialInstance/Character 母材质创建材质实例并赋贴图",
+        "将 hellgirl 重定向为 saber、blondegirl 为 fighter，后改用 MuscularHornedGirl",
+        "讨论头发实时解算与 Chaos 方案",
+        "重做连招提示 UI：剔除背景只保留按键、修复移动时卡顿、脱战自动隐藏",
+        "把 Trail_005 下两个 Cascade 资产转换为 Niagara"
+      ],
+      "decisions": [
+        "文件中实际 6 套角色骨骼全部导入，不止 5 个",
+        "材质实例统一以 MaterialInstance/Character 路径下材质为母材质",
+        "头发实时解算方案过于麻烦，角色换为 MuscularHornedGirl",
+        "连招 UI 只保留按键、隐藏背景，并增加脱战隐藏逻辑"
+      ],
+      "openItems": [
+        "头发实时解算（Chaos）方案未最终落地",
+        "连招提示 UI 的卡顿修复与脱战隐藏未记录实机结论"
+      ],
+      "systems": [
+        "Content/ArtAsset/Character",
+        "/Game/ArtAsset/Shaders/MaterialInstance/Character",
+        "/Game/TrailMaster/Particle/Trail/Trail_001-010/Trail_005/P_Particle_005_Converted.uasset",
+        "/Game/TrailMaster/Particle/Trail/Trail_001-010/Trail_005/P_Trail_005_Converted.uasset"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-27T17-55-06-01a0e24a-2b90-7932-a550-59080ae34599",
+      "title": "植被风场可视化与写入平滑",
+      "summary": "在植被材质中加入风场纹理可视化参数，几经调整改到自发光，并修复角色写入风场时的抽搐硬切问题。",
+      "work": [
+        "在植被材质中叠加风场纹理并加白色一层，暴露材质实例参数",
+        "增加风的颜色参数，并将叠加改到自发光通道",
+        "修复连招换段清零风速导致的硬切，保留风速历史并平滑起风与换向",
+        "让普通停手逐渐衰减，低速不再反复跳变",
+        "编译并跑相关回归，PIE 同动画对比写入速度突变"
+      ],
+      "decisions": [
+        "风场可视化改到自发光，不再叠加 basecolor",
+        "取消、受击、死亡和瞬移仍清除旧攻击风",
+        "写入速度平均突变降低约 82%"
+      ],
+      "openItems": [
+        "最终草地视觉效果尚未人工确认"
+      ],
+      "systems": [
+        "Source/ProjectAscend（植被材质与角色风场写入）",
+        "植被材质实例参数"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-28T22-21-43-01a0e864-9e38-77c0-a845-3daa6fed2067",
+      "title": "轻击接重击飞刀连招与元素FX",
+      "summary": "在轻击四段后接重击飞刀连招，实现飞刀持续伤害、手柄与镜头震动、击退，并优化收招手感；同时讨论多元素特效 DA 化方案。",
+      "work": [
+        "把 04_Combo_Attack_04 接入轻击第四下后的重击连招分支",
+        "实现飞刀真实飞出、对敌人持续伤害并联动手柄与镜头震动",
+        "修复连按轻击误触发普通重击的衔接问题",
+        "修正刀乱飞问题并加入敌人击退",
+        "把第三下三个小段收尾淡出由 25ms 调到 100ms",
+        "在 DA_Saber_HellGirl 各段 Recovery 中配置收招参数",
+        "跑编译、12 项自动化与 PIE 收招/连招/闪避检查"
+      ],
+      "decisions": [
+        "缓存攻击优先，第四下接飞刀的分支保留",
+        "第三下与第四下挥刀结束后允许方向输入平滑退出后摇",
+        "第四下约 0.67 秒恢复移动，不再等约 2.11 秒整段结束",
+        "手感参数放在 DA_Saber_HellGirl 的 Recovery 段中配置"
+      ],
+      "openItems": [
+        "最终观感与手感仍需实机试玩确认"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat",
+        "/Game/ArtAsset/Animations/Katana_Animations/Animations/Sequence2/02_Attack/01_Version_01/04_Combo_Attack_04",
+        "DA_Saber_HellGirl"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-08T13-21-28-01a119f5-9a60-7f23-ba15-0ab2bf288d41",
+      "title": "Hellgirl 轻击 Montage 只读诊断",
+      "summary": "对 hellgirl 轻击 montage 做只读调查，梳理锁移动、取消窗口、连击缓存与第三段 A/B/C 分片机制，未修改资产或代码。",
+      "work": [
+        "核实 FinishAttack() 才解锁移动，BlendOut 默认不结束 Ability",
+        "核实攻击锁期间水平速度归零、主要由 Montage Root Motion 驱动",
+        "核实轻重击均可闪避取消但无逐段取消窗口",
+        "核实连按只缓存一次下一段，显式 ComboTransitionTime 只能更晚",
+        "记录第三段 A/B/C 源区间与混入混出、伤害窗时值"
+      ],
+      "decisions": [
+        "所谓四段实际为六次轻按：1、2、3A、3B、3C、4，飞刀分支在第四逻辑段后",
+        "第三段源区间 0–.18/.18–.38/.38–.58，混入混出 .025 秒，伤害窗每片 .015–.12",
+        "现资产已有元素 FX，不能直接重跑旧切片脚本，否则会重建通知失败"
+      ],
+      "openItems": [
+        "远程 Unreal Python 未找到唯一项目编辑器，现值无法实时读取",
+        "若资产仍用默认衔接时间，连按可能跳过相邻源姿态区间",
+        "停手直接在片尾混回底层，没有独立完整收刀动作"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat/AscendMeleeCombatComponent.cpp",
+        "Source/ProjectAscend/AbilitySystem/Abilities/AscendAnimationAbility.cpp",
+        "Source/ProjectAscend/Character/Player/AscendCharacterMovementComponent.cpp",
+        "Source/ProjectAscend/Combat/AscendMeleeCombatSkill.cpp",
+        "Source/ProjectAscend/Combat/AscendComboCursor.h",
+        "Source/ProjectAscend/Combat/Saber/AscendSaberLightStrikeEditor.cpp",
+        "Scripts/SetupSaberLightThirdPresses.py",
+        "Saved/SaberLightThirdPresses.json"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-07T17-44-23-01a115bf-f3d5-7870-9a57-fd28a7f73b77",
+      "title": "环境光照 DA 切换与草地闪烁修复",
+      "summary": "基于 LevelVisuals 建立 DA 环境光照切换体系（0 夜 1 昼），并逐步排查白天阴影下草地闪烁，最终定位到草叶屏幕空间自遮蔽被 Toon 间接光放大。",
+      "work": [
+        "基于 LevelVisuals 以当前 development 参数为 night 建立 DA 列表切换光照",
+        "改为直接在项目编辑器内修改，未另开分支",
+        "分别试验切换 TSR 抗锯齿与冻结风场，排除抗锯齿与风动因素",
+        "取消草叶自身的屏幕空间微小遮蔽，保留场景阴影与 Lumen",
+        "修复 Toon 间接光色阶对残余闪烁的放大"
+      ],
+      "decisions": [
+        "DA 列表约定 0 为 night、1 为 day",
+        "远景闪烁根因判定为草叶屏幕空间自遮蔽叠加 Toon 间接光色阶",
+        "保留风动、完整 Lumen 与场景阴影，仅去掉草叶自遮蔽"
+      ],
+      "openItems": [],
+      "systems": [
+        "Content/LevelPrototyping/Blueprints",
+        "LevelVisuals",
+        "环境光照 DA 列表",
+        "草地材质与 Toon 间接光"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-16T21-54-00-01a144fd-b6b0-7e30-874a-b5f1c71cb444",
+      "title": "Composition Maker 算法落地与打包",
+      "summary": "研究 Composition-Maker 算法并在项目中重新落地，暂不接 Chaos 解算、预设用 DA 维护，界面交互对齐 HTML 版；随后用更多资产迭代场景并打包源码。",
+      "work": [
+        "研读 Composition-Maker 研究包并梳理算法",
+        "在项目内重新实现构图算法，预设改为 DA 维护",
+        "对齐 HTML 版的界面交互逻辑与 GUI",
+        "增加树木等资产、扩充场景资产量",
+        "把相关源码脚本打包成 zip 并做完整性校验"
+      ],
+      "decisions": [
+        "先不考虑 Chaos 解算，预设统一由 DA 维护",
+        "界面交互逻辑与 GUI 必须与 HTML 版一致",
+        "先完成自动验证，再考虑人工点击验收"
+      ],
+      "openItems": [
+        "Windows 持续拒绝激活 UE 窗口，无法点击验收按钮与导出操作",
+        "打包未包含模型、贴图和关卡等二进制资产"
+      ],
+      "systems": [
+        "Content/Exports/CompositionMaker_Source_20261022.zip",
+        "Composition Maker 工作台与预设 DA"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-16T22-02-42-01a14505-af47-78d3-b551-736c0f7b22c5",
+      "title": "Composition 视口测试时间泵修复",
+      "summary": "同一 Composition-Maker 任务中的测试修复，解决同步测试未推进 Slate 时钟导致运动输入被跳过的问题，只改测试文件。",
+      "work": [
+        "修复 CompositionViewportTests.cpp 的测试时间泵并冻结文件",
+        "保留全部运动断言并增加过渡结束断言",
+        "补充灯光图标隐藏断言与绘制前渲染队列同步"
+      ],
+      "decisions": [
+        "同步测试必须推进 Slate 时钟，否则即时镜头过渡一直被判定为播放中",
+        "根因确认为原生 Tick 因过渡未结束跳过全部运动输入"
+      ],
+      "openItems": [
+        "仅修改 CompositionViewportTests.cpp，未运行 UE，只做静态检查",
+        "等待统一编译"
+      ],
+      "systems": [
+        "CompositionViewportTests.cpp"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-16T22-47-09-01a1452e-6117-7122-9465-87b27ea17ae3",
+      "title": "Composition Setup 历史材质迁移",
+      "summary": "同一任务的 Setup 修复，限制历史材质迁移只在首次运行执行，避免重跑覆盖记录、材质与缩略图。",
+      "work": [
+        "修改 Setup 仅首次迁移历史材质并保存关卡迁移标记",
+        "让后续运行保持记录、材质与缩略图原样，并比较完整记录验证",
+        "同步文档并做语法与差异检查"
+      ],
+      "decisions": [
+        "迁移只在首次执行，靠关卡迁移标记判定",
+        "显式 apply_appearance(False) 仍刷新全部历史"
+      ],
+      "openItems": [
+        "文档已同步，未记录编译或运行结果"
+      ],
+      "systems": [
+        "Composition Maker Setup 脚本与文档"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-16T22-47-26-01a1452e-a2ee-7572-91e1-c9f31119a6e7",
+      "title": "Composition 预览组件匹配修复",
+      "summary": "同一任务的验证脚本修复，预览组件改为按标签、网格和世界变换逐项匹配，不再依赖未暴露字段。",
+      "work": [
+        "把预览组件匹配改为按标签、网格、世界变换逐项比对",
+        "核对其余新增 API 并做语法检查"
+      ],
+      "decisions": [
+        "不再读取未暴露的 preview_components，改用逐项匹配"
+      ],
+      "openItems": [
+        "修复后可重新运行验证，尚未记录运行结果"
+      ],
+      "systems": [
+        "Composition Maker 验证脚本（Python）"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-18T17-45-40-01a14e67-1454-7cf0-9ee1-cdf302980ff7",
+      "title": "三职业攻击力下调至个位数",
+      "summary": "把三个玩家职业的普通与重击伤害配置整体下调到个位数，并核对配置。",
+      "work": [
+        "修改剑士普攻与重击伤害为 3–7",
+        "修改格斗家普攻与重击伤害为 2–7",
+        "修改弓手连招每箭伤害为 2",
+        "核对三职业伤害配置"
+      ],
+      "decisions": [
+        "剑士 3–7、格斗家 2–7、弓手每箭 2，全部落在个位数区间"
+      ],
+      "openItems": [
+        "尚未实机验证最终伤害数值与手感"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat 玩家职业伤害配置"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T11-32-49-01a161ab-29b2-7ba1-a7bb-24c51e336d5e",
+      "title": "异世界设定整理与世界手册图鉴",
+      "summary": "围绕五元素异世界构想扩充背景与机制，加入卷轴、金字塔式线性地区与迷宫饭风格的原创魔物，并做成 HTML 图鉴与世界手册。",
+      "work": [
+        "扩写世界观：五元素、三可玩种族、食物制作与 arpg/肉鸽/经营混合机制",
+        "按用户意见去掉元素反应，改为遗迹地牢承载肉鸽、魔法卷轴解锁技能、金字塔迷宫线性下行",
+        "保存全部设定文本",
+        "参考迷宫饭加入史莱姆、哥布林等原创异世界怪物设定",
+        "把这些设定写入 HTML 图鉴网页，采用异世界风格而非白底",
+        "把摘要补成含背景、种族文化、五层地区、卷轴成长、地牢肉鸽、合作、料理营地与魔物生态的 17 章世界手册"
+      ],
+      "decisions": [
+        "取消元素反应设定",
+        "肉鸽玩法放在沿途遗迹/地牢，世界为金字塔结构并逐渐向下探索",
+        "魔法卷轴永久解锁技能，地区按五元素划分",
+        "图鉴采用异世界暗色风格，手册加可跳转目录并区分已确认设定与提案"
+      ],
+      "openItems": [
+        "此前只写了摘要未展开设定，现已补齐，仍需后续查阅补充"
+      ],
+      "systems": [
+        "Docs/WorldAtlas.html",
+        "Content/Developers/WorldAtlas/preview-handbook-body.png",
+        "Content/Developers/WorldAtlas 图鉴与手册数据"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T11-38-00-01a161af-e5b3-7a42-8a99-4e1226a2c101",
+      "title": "现有系统可复用性盘查",
+      "summary": "对照项目现有实现盘查设定可复用基础，确认五元素、SkyCity 遗迹与 3C 现状，并标出需要新增的设计与联机风险。",
+      "work": [
+        "阅读 Roguelike README，确认风雷水火土五套局内流派与升级池",
+        "核对元素与场景资源接入：吸收自然源、制造有限源、聚水、采石、点燃与灭火",
+        "核对 SkyCity 已有浮岛、种子生成、节点、传送、清房与返城能力",
+        "查阅 Docs/Player3C.md，确认使用本地玩家路径且无联网移动预测"
+      ],
+      "decisions": [
+        "五种元素确定为风、雷、水、火、土",
+        "把同一套元素规则贯穿战斗、探索与生活，而非另做生活魔法",
+        "SkyCity 作为旅途中的一个遗迹章节",
+        "三种可玩种族、长线剧情、魔王、烹饪、家园经营、多人同行明确按新增设计处理"
+      ],
+      "openItems": [
+        "联机不可视作已有能力：Dungeon、Portal、RunComponent 多处直接取玩家索引 0，SkyCity 核心状态无网络复制声明",
+        "清房暂停三选一需改为多人适用流程",
+        "3C 尚未完成真人手柄手感验收"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Roguelike/README.md",
+        "Source/ProjectAscend/World/SkyCity/AscendSkyCityDungeon.h",
+        "Source/ProjectAscend/World/SkyCity/AscendSkyCityConfig.h",
+        "Docs/Player3C.md"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T11-38-04-01a161af-f7a3-79e2-9130-bc5d9d25b56d",
+      "title": "世界观矛盾与旅途叙事提案",
+      "summary": "提出以「元素流动与归潮」为核心的世界观与魔王动机，把种族、食物、经营与合作用旅途叙事串起来。",
+      "work": [
+        "提出世界与魔王共用同一矛盾：定景碑封存最美瞬间导致世界停滞",
+        "设计玩家出发的私人小愿望，把拯救世界挂在已喜欢的人与地方上",
+        "给出精灵、矮人、人类三种看世界的方法与文化差异",
+        "把已有玩法解释为旅途规律：场景元素源、回响域肉鸽、元素回响三选一",
+        "设计地域味道食物、轻经营与可选合作捷径、无奖励美景"
+      ],
+      "decisions": [
+        "主题定为「世界因元素流动而生，而旅途让人重新学会与变化相处」",
+        "魔王是修筑古代旅路的引路人，理解动机但不取消最终战",
+        "种族只影响文化与对话，不限制职业，所有种族均可自由使用五元素与武器",
+        "食物提供战术取舍而非饥饿条，经营成果需在世界中可见"
+      ],
+      "openItems": [
+        "需守住边界：不让世界失去色彩、不把所有风景变采集点、肉鸽死亡不抹掉同行关系、营地日常不成为准备税"
+      ],
+      "systems": [
+        "世界观设定文档",
+        "天空城与营火等旅途场景设定"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T11-38-26-01a161b0-4e54-7e60-9ac1-4e23773881a6",
+      "title": "Canvas 能力与主题 API 调查",
+      "summary": "为把世界设定做成可视化产物，调查 canvas managed 目录与可用 API、主题 token。",
+      "work": [
+        "定位到 managed canvas 目录 C:\\Users\\asus\\.cursor\\projects\\d-JoJoEngine\\canvases\\",
+        "核对已有岩石选型、FluidNinja 性能等 canvas 引用本项目 /Game/ArtAsset 路径",
+        "列出 Stack、Row、Grid、H1/H2/Text、Card、Table、Button、useCanvasState、useHostTheme 等 API 与主题字段"
+      ],
+      "decisions": [
+        "确认使用该 workspace 映射作为 canvas 落地目录",
+        "主题取 theme.text.primary/secondary、theme.bg.editor、theme.stroke.primary、theme.fill.tertiary、theme.accent.primary"
+      ],
+      "openItems": [
+        "写入该目录需正常文件范围提升，本次未做写入",
+        "未做宿主渲染验证"
+      ],
+      "systems": [
+        "C:\\Users\\asus\\.cursor\\projects\\d-JoJoEngine\\canvases\\",
+        "Canvas SDK（Stack/Row/Grid/Card/Table 等）"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T11-54-43-01a161bf-35fc-7ec2-a16c-20c64ef344d2",
+      "title": "五层金字塔地区与卷轴分工",
+      "summary": "细化线性金字塔世界的五层地区与生物，并划分魔法卷轴与肉鸽祝福的职责边界。",
+      "work": [
+        "把线性明确为五层固定顺序推进、每层可探索支路并汇合到唯一下降通道",
+        "按风雷水土火逐层设计天幕原野、鸣雷林、垂海庭、根壤国、昼烬庭及各层生物",
+        "提出金字塔为古代文明建造的世界方舟、中央空井为反复出现的地标",
+        "划分卷轴永久解锁、局内祝福临时改造、技能槽限制出战"
+      ],
+      "decisions": [
+        "地区顺序定为风 → 雷 → 水 → 土 → 火，正金字塔越往下越大",
+        "卷轴来自章节任务、固定探索秘密或遗迹首次通关",
+        "局内祝福改变已会技能，离开遗迹后重置",
+        "沿用三个主动技能槽，在营地调整，探索能力独立登记",
+        "联机发现卷轴时全队各得副本，学习记录属于个人",
+        "不做元素反应，不同元素不随地层形成天然强弱关系"
+      ],
+      "openItems": [
+        "现有项目已存在潮湿导电等机制，需单独审查实现是否已符合无元素反应",
+        "需避免各层出口强制收集全部卷轴变成通行作业",
+        "遗迹失败应只影响当次远征，关系与下行进度需保留"
+      ],
+      "systems": [
+        "五层地区设计（天幕原野、鸣雷林、垂海庭、根壤国、昼烬庭）",
+        "魔法卷轴与肉鸽祝福系统设计"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T12-32-45-01a161e2-0743-7a41-b3f1-4101de236dd4",
+      "title": "五层地区魔物与头目设定",
+      "summary": "按金字塔五层补充原创魔物生态与头目战设计，只用通用奇幻原型，不照搬迷宫饭。",
+      "work": [
+        "为风之层天穹庭设计旅道史莱姆、悬桥哥布林掠路团、守檐石像鬼与旧升降台巨魔",
+        "为水之层镜潮庭设计淤池史莱姆、蜥蜴人渔猎团、囊喉大蛙与沉钟海蛇",
+        "为土之层根岩庭设计矿道狗头人、尖啸蘑菇人、岩腹巨魔与封井牛头人",
+        "为雷之层鸣脉庭设计符骨骷髅、刻印活铠甲、栖晶小鬼与鸣脉独眼巨人",
+        "为火之层初焰庭设计炉灰小鬼、玄岩地狱犬、炉卫兽人与古炉火龙"
+      ],
+      "decisions": [
+        "辨识骨架用史莱姆、哥布林、狗头人、骷髅、活铠甲、石像鬼、巨魔、飞龙，原创集中在适应金字塔与卷轴掠夺",
+        "魔物须有生态位置：吃什么、住哪、怕什么动静",
+        "用途按类别区分：可食魔兽与菌类供食材，造物与亡灵供材料，智慧族群走交易/委托/冲突",
+        "卷轴来自人的传承与事件发现，不做随机掉落技能卡",
+        "同一物种只在合适地区出现变体，不给每个怪物做五种颜色"
+      ],
+      "openItems": [
+        "避免沿用《迷宫饭》的特殊生理解释、菜谱与剧情组合"
+      ],
+      "systems": [
+        "五层地区魔物与头目设计",
+        "战利品与卷轴来源设计"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T12-32-51-01a161e2-2092-7c93-aa05-08263e7058a2",
+      "title": "史莱姆哥布林机制与首层遭遇",
+      "summary": "细化史莱姆与哥布林的战斗可读性、战利品接入生活用途，并给出第一层三类可复用遭遇与一段营火叙事。",
+      "work": [
+        "设计史莱姆的收缩—扑击—摊开节奏，并区分浮囊史莱姆与砾甲史莱姆",
+        "按职业与小队组织哥布林：刀手、盾手、投矛手、吹哨斥候",
+        "把史莱姆凝胶、甲虫甲片、石像鬼构件、旧钥匙厨具书页接入料理与工坊用途",
+        "让卷轴来自哥布林偷书、史莱姆占书室、石像鬼守档案等线索",
+        "规划第一层清理型、巡逻型、营地型三类可复用遭遇",
+        "写一段哥布林营地找回锅盖、卷轴边注记载回旋风刃的营火小故事"
+      ],
+      "decisions": [
+        "史莱姆定位为迷宫清理者，普通型攻击前先向核心收缩，落空后摊开留反击窗口",
+        "哥布林小队靠交替施压形成威胁，遭遇配置限制连续齐射与控制衔接",
+        "第一层三类遭遇：普通史莱姆配地形落差、两名刀手配一名投矛手、盾手刀手配吹哨斥候",
+        "拟态怪作少量探索惊喜，巨型浮囊史莱姆作首个精英",
+        "不给每个怪物随机掉技能，卷轴必须经由事件与遗址获得"
+      ],
+      "openItems": [],
+      "systems": [
+        "第一层遭遇配置",
+        "战利品与料理/工坊用途设计",
+        "卷轴获取与营火叙事"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-22T12-45-29-01a161ed-b019-71b1-8a91-80435761ff33",
+      "title": "世界图鉴网页同步缺陷审查",
+      "summary": "对 WorldAtlas 图鉴网页代码做只读审查，发现两处笔记同步会丢失或覆盖数据的实质问题，未修改文件。",
+      "work": [
+        "检查 atlas-app.js:48 的启动时内嵌快照与浏览器记录二选一逻辑并最小状态复现丢失",
+        "检查 atlas-app.js:296 的跨页同步整体覆盖 user 快照问题",
+        "核对数据字段兼容、原文完整、JSON 快照转义、40 条插画映射与独立 HTML 无外部依赖"
+      ],
+      "decisions": [
+        "启动加载应按条目合并，而非整体时间二选一",
+        "跨页同步应按条目时间合并，并保护正在编辑的详情输入框内容"
+      ],
+      "openItems": [
+        "两处同步缺陷已定位但未修复，本次未修改文件",
+        "详情输入框未随事件同步"
+      ],
+      "systems": [
+        "Content/Developers/WorldAtlas/atlas-app.js",
+        "Docs/WorldAtlas.html 图鉴网页"
+      ]
+    }
+  ]
+}

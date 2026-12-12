@@ -25,7 +25,7 @@ command = [
     '-ExecCmds=Automation RunTests {}; Quit'.format(FILTER),
     '-testexit=Automation Test Queue Empty',
     '-unattended', '-nosplash', '-nullrhi', '-nopause', '-stdout',
-    '-log={}'.format(REPORT.as_posix()),
+    '-ABSLOG={}'.format(REPORT.as_posix()),
 ]
 print('running: {}'.format(' '.join(command)))
 # The engine log is not UTF-8 on Windows; keep an undecodable byte from killing the reader thread.

@@ -1,0 +1,14 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1",
+  "FriendlyName": "Ascend Wind Field",
+  "Description": "Local rolling GPU wind volume and authorable wind motors.",
+  "Category": "Rendering",
+  "CanContainContent": true,
+  "Modules": [
+    {"Name": "AscendWind", "Type": "Runtime", "LoadingPhase": "PostConfigInit"},
+    {"Name": "AscendWindEditor", "Type": "Editor", "LoadingPhase": "Default"}
+  ],
+  "Plugins": [{"Name": "Niagara", "Enabled": true}]
+}

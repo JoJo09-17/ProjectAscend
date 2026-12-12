@@ -286,6 +286,8 @@ bool UAscendGameplayAbility::CanActivateAbility(
 	const FGameplayTagContainer* TargetTags,
 	FGameplayTagContainer* OptionalRelevantTags) const
 {
+	const auto* Hero = ActorInfo ? Cast<AAscendCharacterBase>(ActorInfo->AvatarActor.Get()) : nullptr;
+	if (Hero && !Hero->IsDead() && Hero->IsStaggered()) { return false; }
 	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
 	{
 		return false;

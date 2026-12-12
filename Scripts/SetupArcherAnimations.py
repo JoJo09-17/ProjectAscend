@@ -68,6 +68,10 @@ for index in range(1,5):
  montages.append(montage)
 profile=load('/Game/Combat/Melee/Profiles/DA_Archer_Manny')
 profile.set_editor_property('ranged_light_montages',montages)
+stages=list(profile.ranged_light_stages)
+if len(stages)!=len(montages): stages=[unreal.AscendRangedComboStage() for _ in montages]
+for stage,montage in zip(stages,montages): stage.set_editor_property('montage',montage)
+profile.set_editor_property('ranged_light_stages',stages)
 heavy_path=ROOT+'/Montages/AM_Manny_Archer_Heavy_'+COMBO
 heavy=unreal.load_asset(heavy_path) or unreal.EditorAssetLibrary.duplicate_asset(montages[-1].get_path_name(),heavy_path)
 assert unreal.AscendMeleeEditorLibrary.set_ranged_release_time(heavy,0.20 if COMBO=='05' else montages[-1].get_play_length()*0.25)

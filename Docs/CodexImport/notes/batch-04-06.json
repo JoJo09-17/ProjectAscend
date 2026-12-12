@@ -1,0 +1,534 @@
+{
+  "sessions": [
+    {
+      "id": "rollout-2026-10-25T18-28-24-01a1729a-b798-71a2-90f6-332cbf7a1e7e",
+      "title": "天穹盆地草地密度只读审查",
+      "summary": "用户先问草地配置资产、判断范围与高度参数，要求给 L_Tianqiong 铺满草，并反映卡顿问题；随后按原画调整地图结构、城堡先用白模。助手最终只做只读审查，定位根因未改文件。",
+      "work": [
+        "审查 AscendJourneyTerrain.cpp:832–900 的草簇预算分配与近道路优先逻辑",
+        "估算新盆地约 1318×1034 米、可覆盖陆地约 109 万㎡，推算 80cm 间距需约 170 万簇",
+        "定位 GrassBudget 上限同时存在于 AscendJourneyTerrainDefinition.h 的 metadata 与 Definition.cpp 的 IsValidDefinition()",
+        "指出 BuildGrassGroups():220 中共享草裁剪距离硬编码为 6000/8500，GrassCullDistance 对其无效",
+        "确认 HISM 已使用批量 AddInstances 与单次 BuildTreeIfOutdated"
+      ],
+      "decisions": [
+        "建议全域模式预算提至 200 万簇，保留 80cm 间距，取消道路优先与随机空格",
+        "保留现有材质覆盖、SkyIslandGroundRVT、FoliageRootLocalZ 与共享草尺寸配置",
+        "不建议本次顺带为 JourneyGrass 增加割草标签，避免建立百万簇割草索引"
+      ],
+      "openItems": [
+        "草量改动尚未落地验证，需确认实际生成数量未低于预算截断",
+        "需全域分区取样对比近路/远路 5 米圆内草簇数",
+        "需起点、盆地边缘、远路坡面三处实际截图检查",
+        "JourneyGrass 尚未被割草子系统识别（当前仅识别 SkyCityGrass/SkyCityReeds）",
+        "PIE 初始生成耗时与近景帧耗时需分开记录"
+      ],
+      "systems": [
+        "AscendJourneyTerrain.cpp",
+        "AscendJourneyTerrainDefinition.h/.cpp",
+        "L_Tianqiong",
+        "SkyIslandGroundRVT",
+        "HISM 草地实例"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-25T18-31-24-01a1729d-767b-7800-b55d-0e7fc4eaf4ea",
+      "title": "全域草地覆盖代码staging",
+      "summary": "同一草地需求下，助手在 Content/Developers/TianqiongBasin/FullGrassNativeStaging 暂存了全域草地覆盖实现，未修改真实 Source、未编译。包含地形生成、定义与测试四个文件。",
+      "work": [
+        "暂存 AscendJourneyTerrain.cpp：全域覆盖、统一洗牌、2D 排除物索引、共享草读取配置剔除距离",
+        "暂存 AscendJourneyTerrainDefinition.h/.cpp：新增 bFullTerrainGrassCoverage 默认关闭，草数量上限提至 250 万",
+        "新增测试 Ascend.World.Journey.FullTerrainMeadowCoverage 覆盖远路密度、排除、根部、重建与低预算分布",
+        "将障碍判断从每格扫描全部物体的 O(N×M) 降为索引构建加邻近查询的 O(S+N×k)"
+      ],
+      "decisions": [
+        "全域模式继续保留道路、障碍、边界与下降井排除",
+        "保留根部贴地、材质、风场与 RVT 逻辑",
+        "预算不足时把草簇均匀分散到全地形，而非集中近路"
+      ],
+      "openItems": [
+        "staging 文件尚未同步到真实 Source，未编译",
+        "等待根代理编译并运行新增测试"
+      ],
+      "systems": [
+        "Content/Developers/TianqiongBasin/FullGrassNativeStaging",
+        "AscendJourneyTerrain.cpp",
+        "AscendJourneyTerrainDefinition.h/.cpp",
+        "AscendJourneyMeadowTests.cpp"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-26T22-14-25-01a1788f-ff26-7351-bea7-1add2fd5a3ec",
+      "title": "出生点传送门与卷轴点核查",
+      "summary": "用户要求在出生点旁加去 SkyCity 的传送门和卷轴交互点。助手只读核查并确认可复用资源，未修改文件或编辑器。",
+      "work": [
+        "确认传送门资源为 /Game/SkyCity/Blueprints/BP_SkyCityPortal，目标 /Game/Maps/SkyCity/L_SkyCity",
+        "确认卷轴点资源为 /Game/Combat/Magic/BP_MagicScrollLibrary，默认范围 350cm",
+        "核对卷轴自动学习配置与按 K 键配置的现有逻辑"
+      ],
+      "decisions": [
+        "传送门使用 remember_origin=True",
+        "卷轴点默认包含 50 种卷轴，靠近自动学习配置卷轴，按 K 配置",
+        "返程只记录地图，回到天穹庭后遵循当前存档的营地出生规则，不保证返回传送门原位置",
+        "该快捷门不参与既有侧殿首通任务"
+      ],
+      "openItems": [
+        "尚未实际放置 Actor 或修改关卡"
+      ],
+      "systems": [
+        "BP_SkyCityPortal",
+        "L_SkyCity",
+        "BP_MagicScrollLibrary",
+        "天穹庭出生点"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-26T23-16-40-01a178c8-fd79-7702-adc4-e388e109ff63",
+      "title": "手柄A交互与魔法书架交互",
+      "summary": "在传送门/卷轴点需求基础上，用户要求把手柄交互键统一改为 A 并让卷轴支持。助手实现了魔法书架的聚焦与交互接口，未编译或运行 PIE。",
+      "work": [
+        "修改 AscendMagicScrollLibrary.h 与 .cpp，新增 GetFocusedLibrary(Context) 与 TryInteractFocusedLibrary(Context)",
+        "按现有半径、朝向与无遮挡视线选择最近书架",
+        "交互成功后立即学习配置卷轴并打开魔法书，保留原自动学习与 K 快捷键",
+        "世界标签新增 [E] / [A] Spellbook，旧地图运行时也会刷新"
+      ],
+      "decisions": [
+        "聚焦但处于攻击等不可配置状态时仍消费交互输入，不取消战斗",
+        "自动学习与 K 快捷键作为兼容路径保留"
+      ],
+      "openItems": [
+        "未编译、未运行 PIE，交由主线程统一验证"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat/Magic/AscendMagicScrollLibrary.h",
+        "Source/ProjectAscend/Combat/Magic/AscendMagicScrollLibrary.cpp"
+      ]
+    },
+    {
+      "id": "rollout-2026-10-26T23-17-31-01a178c9-c4ca-7590-9600-69af0c208e29",
+      "title": "交互键改A后输入复核",
+      "summary": "针对手柄交互键改为 A 的改动做只读复核，未发现阻塞问题，未修改文件。",
+      "work": [
+        "复核 A 交互与跳跃的优先级，确认 A 优先于跳跃且封锁目标也消费按键",
+        "复核 Y 键仍保留重攻击与魔法书槽组切换",
+        "确认 E 与 LB 已区分，不会把 LB 当交互",
+        "确认项目控制器下已禁用传送门 Actor 的重复按键绑定",
+        "确认魔法书开关会清理输入，无 held 状态永久残留"
+      ],
+      "decisions": [
+        "A 交互优先于跳跃的优先级方案被认为可行",
+        "保留 Y 键现有双重职责不变"
+      ],
+      "openItems": [
+        "建议 PIE 覆盖反复开关书、离开后跳跃、长按传送，以及门户旁 Y/LB 原有行为",
+        "实机验证尚未执行"
+      ],
+      "systems": [
+        "玩家控制器输入映射",
+        "BP_SkyCityPortal",
+        "魔法书 UI 输入清理",
+        "AscendMagicScrollLibrary"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-44-29-01a0c7a4-ea99-7511-83a6-84a6f5b58499",
+      "title": "五元素UI字体与HUD实现",
+      "summary": "用户要求设计风雷水火土元素 UI 资产并落地到引擎材质与代码，参考降世神通与原神但不抄袭，中途要求改进字体与图案，并选定古篆灵纹风格；最后要求做 HUD 接入技能图标与 CD。最终 HUD 完成并通过验证。",
+      "work": [
+        "设计风雷水火土五元素图标资产并落入引擎材质与代码逻辑",
+        "按古篆灵纹风格重做符号结构（篆刻骨架、流动纹路、含蓄精致）",
+        "制作受击跳字 UI 与原创元素字体",
+        "制作 HUD 并接入技能图标与冷却时间显示"
+      ],
+      "decisions": [
+        "元素符号风格定为古篆灵纹：篆刻骨架、流动纹路、含蓄精致",
+        "当前试玩版本保持原样，不替换线上表现"
+      ],
+      "openItems": [
+        "用户已确认 HUD 验证通过，无明确遗留项"
+      ],
+      "systems": [
+        "UI/Elements",
+        "元素材质",
+        "受击跳字 UI",
+        "HUD"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-51-42-01a0c7ab-87a2-79b2-8de2-020553549d50",
+      "title": "跳字测试浮点容差修复",
+      "summary": "元素 UI 任务下，助手暂存了伤害跳字测试的修复，把三处浮点比较改为带容差。未编译也未关闭编辑器。",
+      "work": [
+        "暂存修改 Content/Developers/ElementUI/Staging/Source/ProjectAscend/UI/Tests/AscendDamageNumberTests.cpp",
+        "将三处浮点比较改用 0.001f 容差并在失败信息中输出实际值",
+        "保持其余精确断言不变"
+      ],
+      "decisions": [
+        "浮点断言统一采用 0.001f 容差",
+        "失败信息必须打印实际值便于定位"
+      ],
+      "openItems": [
+        "未编译，未关闭编辑器"
+      ],
+      "systems": [
+        "AscendDamageNumberTests.cpp",
+        "Content/Developers/ElementUI/Staging"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-51-56-01a0c7ab-bfb9-7892-9543-e4991ccd84cc",
+      "title": "五元素图标与数字字体生成",
+      "summary": "元素 UI 任务的资源生成环节完成：产出原创五元素图标 SVG/PNG、数字字体与联系表，全部可由脚本重复生成。",
+      "work": [
+        "在 UI/Elements/SourceArt 生成 5 套 SVG、512px 透明 PNG 与 24/64/128px 预览",
+        "编写 AscendInscription.ttf 原创数字及跳字所需标点，含 <.01 组合",
+        "生成 ElementInscription_ContactSheet.png 并目视检查 24px 可辨识",
+        "编写 Content/Developers/ElementUI/GenerateElementArt.py 支持全量再生成",
+        "编写 manifest.json 记录配色、尺寸与 sRGB/UI 纹理导入约定，README.md 记录设计说明与再生成命令"
+      ],
+      "decisions": [
+        "字体轮廓全部原创，不使用任何外部字体轮廓",
+        "使用 bundled Python/Pillow 与 Node/sharp 生成，字体经纯 Python 写入并由 FreeType 加载验证",
+        "纹理按 sRGB/UI 用途导入"
+      ],
+      "openItems": [
+        "24px 以下小尺寸字形辨识度需持续观察"
+      ],
+      "systems": [
+        "UI/Elements/SourceArt",
+        "AscendInscription.ttf",
+        "ElementInscription_ContactSheet.png",
+        "Developers/ElementUI/GenerateElementArt.py",
+        "manifest.json"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T13-52-10-01a0c7ab-f41b-7741-8770-9bf372e48dd6",
+      "title": "元素跳字实机PIE验证",
+      "summary": "元素 UI 任务的验证环节完成，编辑器保持打开、PIE 正常结束，实机证据已产出。",
+      "work": [
+        "校验五套纹理/材质、DA、嵌入字体与 HUD 资产",
+        "在 PIE 中触发 6 次真实 GAS 伤害验证跳字",
+        "验证元素颜色、土元素减伤、过量伤害截断、死亡/零伤害抑制、40 条容量上限、过期清理与屏外隐藏",
+        "输出 Saved/ElementUIPIE.json 与 Saved/ElementUIVerification.json 报告",
+        "检查实机截图 Saved/Screenshots/WindowsEditor/ElementUI_RealDamage.png"
+      ],
+      "decisions": [
+        "跳字容量上限定为 40 条",
+        "零伤害与死亡状态抑制跳字",
+        "元素类型决定跳字颜色并受亲和力高亮影响"
+      ],
+      "openItems": [
+        "无延期项，可交由根代理保存关闭并做最终构建"
+      ],
+      "systems": [
+        "UI/Elements",
+        "GAS 伤害流程",
+        "ElementUIPIE.json",
+        "ElementUIVerification.json"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T20-19-06-01a0c90e-3263-76d3-a515-4550d254c0d4",
+      "title": "篆纹字体重绘V2",
+      "summary": "用户反馈字体不好看、图案简陋，助手用独立脚本重绘了 V2 字体，原版保留未改动。",
+      "work": [
+        "编写独立生成脚本 Content/Developers/ElementUI/GenerateElementTypeV2.py，不依赖旧生成器",
+        "产出 V2/AscendInscription.ttf、AscendLingwen_TypeProof.png 与可编辑轮廓 AscendInscription_Glyphs.json",
+        "使用真实二次贝塞尔轮廓实现粗细笔势、宽阔曲线与克制楔形衬线"
+      ],
+      "decisions": [
+        "字体共 22 个字符，小数点字宽 215、数字 1 字宽 380，其余数字 530–570",
+        "通过 TTF 校验和、Pillow 加载与多字号视觉检查作为验收方式",
+        "设置脚本模块变量 OUT 可调整输出目录"
+      ],
+      "openItems": [
+        "小数排版间隙修复后未再做大字号打印验证"
+      ],
+      "systems": [
+        "UI/Elements/SourceArt/V2",
+        "Developers/ElementUI/GenerateElementTypeV2.py",
+        "AscendInscription_Glyphs.json"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-22T20-19-39-01a0c90e-b5a1-7da2-b5bb-dc17a8e88fd0",
+      "title": "临时配置资产遗留清理",
+      "summary": "字体重绘后助手停止了操作，未干扰编辑器，并确认只剩一个临时配置资产遗留未清理。",
+      "work": [
+        "核查并确认遗留资产仅 Developers/ElementUI/Staging/EditorPerProjectUserSettings_change.uasset（2326 字节，类型 DataTable）",
+        "核对源文件名与本任务临时配置报告一致",
+        "确认编辑器 PID 47284 仍在运行，正式 UI 资源与已通过的 V2Clean 实机证据不受影响"
+      ],
+      "decisions": [
+        "零引用检查未完成前保留该临时资产，不做删除"
+      ],
+      "openItems": [
+        "EditorPerProjectUserSettings_change.uasset 的零引用检查尚未完成"
+      ],
+      "systems": [
+        "Developers/ElementUI/Staging",
+        "EditorPerProjectUserSettings_change.uasset"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-26T23-39-13-01a0de5e-d8fe-7851-bc0d-77514cac765b",
+      "title": "HUD技能CD逻辑只读复查",
+      "summary": "HUD 需求下对技能查询与冷却逻辑做只读复查，未发现阻断问题，本轮未运行编辑器或测试。",
+      "work": [
+        "复查 QuerySkill 不激活技能、不扣资源、不写冷却或映射，目标判断仅执行查询",
+        "核对近战 InputTag 优先级与控制器一致，GAS 冷却读取实际效果的剩余时间与总时长",
+        "确认输入标签通过公开 API 查询当前映射",
+        "确认已部署测试包含 PlayerState Owner 与 InputBinding 修复"
+      ],
+      "decisions": [
+        "技能查询与技能激活严格分离，查询路径不改运行时状态"
+      ],
+      "openItems": [
+        "近战 CD 依赖既有未复制的 SkillReadyTimes，仅适用于本机/权威端",
+        "GAS 动态计算消耗只能判断是否足够，不提供动态消耗数字"
+      ],
+      "systems": [
+        "QuerySkill",
+        "GAS 冷却",
+        "InputBinding",
+        "PlayerState"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-26T23-40-30-01a0de60-0941-79b2-96f0-d8f5d0e1a084",
+      "title": "HUD图标与预览资源核对",
+      "summary": "对 HUD 美术资源与运行时纹理做只读核对，确认资源齐全可交付，未改资产或运行编辑器。",
+      "work": [
+        "核对 UI/Elements/SourceArt/HUD 下 7 SVG、7 张 512px PNG、21 张小尺寸预览与控制点 JSON",
+        "核对 GenerateHUDArt.py 生成的完整原创曲线路径",
+        "核对 UI/Elements/HUD/Textures 下 7 个导入包与源文件名对应关系，映射 5 个技能",
+        "审查 HUD_Skill_ContactSheet.png 联系表"
+      ],
+      "decisions": [
+        "技能图案使用 60px、边框使用 102px 的尺寸配置合理",
+        "中文名继续以 DA_CombatHUD 为准",
+        "因无单独开源 LICENSE，不能标称 MIT/CC0"
+      ],
+      "openItems": [
+        "36px 时拳头指缝与多刃中央剑柄会合并，双环细线易变淡"
+      ],
+      "systems": [
+        "UI/Elements/SourceArt/HUD",
+        "UI/Elements/HUD/Textures",
+        "DA_CombatHUD",
+        "GenerateHUDArt.py"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-26T23-45-05-01a0de64-37ed-7340-8e67-d8000a0d2e23",
+      "title": "HUD导入引擎并PIE验证",
+      "summary": "HUD 已导入引擎并完成实机验证，MainHUD 启用新版且旧版已备份，无延期项。",
+      "work": [
+        "导入 7 张纹理、冷却环材质与 HUD DA，映射 5 个真实技能",
+        "备份 MainHUD 并启用新版 HUD",
+        "通过资产审查与 PIE 验证真实 CD、材质参数、血量/元素力、空槽及切换 Pawn",
+        "更新 Content/UI/Elements/HUD/README.md 说明"
+      ],
+      "decisions": [
+        "最终交付图取 visualization 目录的 CombatHUD_InEngine.png",
+        "自动 Shot 图片因编辑器遮挡不用于交付"
+      ],
+      "openItems": [
+        "无延期项"
+      ],
+      "systems": [
+        "MainHUD",
+        "DA_CombatHUD",
+        "冷却环材质",
+        "Content/UI/Elements/HUD/README.md"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-23T22-21-09-01a0cea4-4bbb-79c0-babe-b0d83fe3727f",
+      "title": "滚动网格风场系统与Niagara",
+      "summary": "参照战神 GDC 风场与开源方案搭建风场系统，按阶段推进管线、可视化、注入、Motor 注册，并接入 Niagara module 与 NinjaCpp；最后修复模块实现问题。",
+      "work": [
+        "实现 UPrimitiveComponent + 两张 Volume RT + RDG ping-pong + CopyCS 管线",
+        "将 UPrimitiveComponent override RequiresGameThreadEndOfFrameUpdates() = true",
+        "为可视化实现 3D volume 展平到 2D RT 的编辑器 Preview Pane 与 r.Wind.DebugWireframe 包围盒",
+        "编写 InjectionCS 并预设定向风 motor 与 Niagara 粒子",
+        "实现每 World 一个单例的 Motor 注册系统，并接入所有 NinjaCpp 模式实例",
+        "制作 Niagara module 从风场 NDI 写入 velocity 与 physics force",
+        "修复 NDI 未传递运行实例风场边界、Niagara 函数版本不一致导致位置采样落到世界原点的问题"
+      ],
+      "decisions": [
+        "网格采用滚动网格策略，精度在 PF_FloatRGBA 与 PF_FloatR11G11B10 之间权衡（后者需编码风向）",
+        "场规格 32×32×16，覆盖 3200³",
+        "不做压力投影",
+        "Grid 强制 8 对齐（Max(N/8,1)*8）并配 numthreads(8,8,1)",
+        "motor 数据结构必须与 usf 结构体逐字节对齐并加 static_assert",
+        "FVector4f 默认构造 W=1，所有字段显式清零",
+        "Ninja 接入范围定为所有 UFluidNinjaCppComponent 实例"
+      ],
+      "openItems": [
+        "修复后验证：Breeze + Fountain 场景 GPU 回读横向速度约 103 cm/s、平均偏移约 67 cm",
+        "用户已人工验收通过"
+      ],
+      "systems": [
+        "Source/ProjectAscend/Combat 风场模块",
+        "Volume RT / RDG",
+        "InjectionCS",
+        "NM_ApplyWindfield",
+        "FluidNinjaCpp",
+        "Niagara NDI"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-23T23-52-24-01a0cef7-da4e-7b70-a8d2-e8f023a22d8b",
+      "title": "NinjaLive交互体积与索敌排查",
+      "summary": "用户替换 dummy 资产并排查加入 NinjaLive 后索敌失效、组件不跟随世界空间的问题。最终明确场景内放置的 NinjaLive Actor 靠走进去交互，并给出体积参数调整方法。",
+      "work": [
+        "替换为 /Game/ArtAsset/Character/Character/Dummy 下的新 dummy 资产",
+        "排查加入 NinjaLive 导致索敌失效的原因",
+        "排查 NinjaLive 组件未跟随角色世界空间、疑似直接取角色 RT 的问题",
+        "确认用户所指的是场景中放置的 NinjaLive Actor，而非 AscendNinjaCanvasBindingComponent",
+        "针对 BP_Level01_NinjaLive10_Cpp 说明 Interaction/Activation Volume Size 配置"
+      ],
+      "decisions": [
+        "NinjaLive 容器就放在场景里，角色走进去交互，不跟随角色",
+        "Interaction Volume Size 当前 (5,5,1)，建议先试 (10,10,3)；Activation Volume Size 当前 (50,50,100) 通常不需放大",
+        "每增加 1 该盒总尺寸增加 100 cm，应在 Details 调 Size 而非缩放整个 Actor"
+      ],
+      "openItems": [
+        "索敌失效的根因未在本次结论中给出最终修复说明",
+        "编辑器内可通过 Show Activation Volume in Editor 辅助检查范围"
+      ],
+      "systems": [
+        "BP_Level01_NinjaLive10_Cpp",
+        "AscendNinjaCanvasBindingComponent",
+        "Dummy 角色资产",
+        "索敌系统"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-25T11-36-53-01a0d6a3-2bdf-77e2-bb3e-408ca6d3997e",
+      "title": "武士刀动画替换与DA修正",
+      "summary": "导入一批新 Katana 资产替换原 saber，轻击取 02_Combo_Attack_02、重击取 05_Combo_Attack_05，后按用户要求把轻击换成 01；发现武器模型未变后修正了 DA。",
+      "work": [
+        "替换 Sequence2/02_Attack/02_Version_02 下轻击与重击动画资产，保持其余逻辑不变",
+        "定位武器未变化的遗漏点并修改 DA_Saber_Manny，装备新包的 Katana_sword",
+        "按新刀朝向调整握持位置与伤害判定",
+        "从磁盘重新加载配置校验，编译 ProjectAscend 模块并跑近战回归测试"
+      ],
+      "decisions": [
+        "轻重击及连招配置保持不变",
+        "已有角色实例不会自动重建武器组件，需重启 PIE 查看"
+      ],
+      "openItems": [
+        "尚未在 PIE 中目视确认新武器握持效果"
+      ],
+      "systems": [
+        "DA_Saber_Manny",
+        "Katana_sword",
+        "Katana_Animations/Sequence2",
+        "近战回归测试"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-25T11-43-52-01a0d6a9-926a-72b2-9a66-2977f9194eea",
+      "title": "角色风场写入需求记录",
+      "summary": "用户提出给角色增加风场写入能力（挥刀产生风），用 DA 配置输出力度等参数。该会话仅一轮、无工具调用，助手最终回复为空。",
+      "work": [],
+      "decisions": [],
+      "openItems": [
+        "角色风场写入与 DA 配置尚未开始实施"
+      ],
+      "systems": [
+        "Source/ProjectAscend",
+        "角色风场 DA"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-25T11-45-39-01a0d6a9-926a-72b2-9a66-2977f9194eea_01a0d6ab-3315-7a33-83dd-11e0d9c78cc5",
+      "title": "角色风场写入DA与残留修复",
+      "summary": "落地角色风场写入：用 DA 配置输出力度并支持 Notify 配置不同类型 motor；随后按用户反馈改为基于动作计算 velocity 扩散，并修复 Ninja 上风力残留过久的问题。",
+      "work": [
+        "实现角色风场写入组件与 PlayerWind 相关逻辑，并接好 Niagara 的 User.WindField",
+        "为角色配置风场 DA 并支持在 Notify 中配置不同风场 DA/motor 类型",
+        "除 dummy 外完成所有角色的风场配置",
+        "改为基于角色动作计算 velocity 扩散，而非 montage 直接生成 motor",
+        "修复挥刀风速写进 Ninja 持久 Painter 双缓冲导致停止动作后仍反复注入的问题"
+      ],
+      "decisions": [
+        "角色侧改为基于动作计算 velocity 扩散的方案",
+        "角色烟火模拟每步只消费一次风输入，停止后保留模拟自身余流",
+        "水体参数不改",
+        "dummy 不配置风场"
+      ],
+      "openItems": [
+        "实际挥刀后的视觉衰减时间还需场景内确认",
+        "编译与单/双缓冲回归验证已通过，编辑器已重新打开"
+      ],
+      "systems": [
+        "Source/ProjectAscend",
+        "PlayerWind",
+        "Niagara User.WindField",
+        "Ninja Painter 双缓冲",
+        "风场 DA / Notify"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-25T11-56-15-01a0d6b4-e78b-7923-82f2-0fdd7e8da2cd",
+      "title": "Yasuo模型精简导入",
+      "summary": "把 E:\\BaiduNetdiskDownload\\yasuo 下的 Blender 文件与贴图导出 FBX 并导入 UE，随后按用户要求删掉 spike 与 fire，只保留角色与武器重新导入。",
+      "work": [
+        "用 Blender 导出 FBX 并导入 UE，跳过 yasuoloadscreen 两张图",
+        "删除 Spike_1–6 与 Fire 骨骼及对应网格分区、材质与贴图后重新导入",
+        "保持 SK_Yasuo 在原路径并核对开发地图引用",
+        "同步更新 ThirdPartyAssets/Yasuo/FBX/SK_Yasuo.fbx"
+      ],
+      "decisions": [
+        "UE 中只保留角色本体、头部与武器",
+        "验证项为 41 段动画、5 张贴图与 6 个材质槽"
+      ],
+      "openItems": [
+        "旧版备份 Backup/Yasuo-Pruned-Reimport-20260925 尚未删除，因自动审批策略拦截",
+        "UE 导入仍提示按第 0 帧重建部分绑定姿态",
+        "尚未在关卡中做外观预览"
+      ],
+      "systems": [
+        "Content/Characters/Yasuo/Mesh/SK_Yasuo",
+        "ThirdPartyAssets/Yasuo/FBX/SK_Yasuo.fbx",
+        "Backup/Yasuo-Pruned-Reimport-20260925"
+      ]
+    },
+    {
+      "id": "rollout-2026-09-25T13-00-16-01a0d6a3-2bdf-77e2-bb3e-408ca6d3997e_01a0d6ef-85c7-7f02-a5e0-8077ef6ccc9f",
+      "title": "Saber技能与连招风场调整",
+      "summary": "围绕 Saber 做多轮改动：轻击换 01、新增 LB 居合斩与 RB 大招、武器火元素 Ninja trace、风场影响范围调整、连招手感迭代；最后修复第三轻击被淡入淡出盖住的问题。",
+      "work": [
+        "把轻击换成 Sequence2/02_Attack/02_Version_02/01_Combo_Attack_01",
+        "用 AS_Combo_Attack_02_04_Seq 制作 LB 居合斩技能，位移到敌人身后造成伤害",
+        "用 01_Version_01/17_Power_Attack 制作 RB 大招，并给技能1加 5 秒 CD",
+        "为 Saber 武器接 Ninja trace，选择火元素时自动附着火焰",
+        "调整风场对角色自身火焰的影响范围，并改为读取角色自身的 Ninja DA",
+        "迭代连招：重击可被闪避打断，第三轻击改为三联段按三次",
+        "把第三轻击三段 Montage 的淡入淡出统一改为 0.025 秒并保存两套 Saber 资产"
+      ],
+      "decisions": [
+        "居合斩消耗 20 点元素值、CD 5 秒、键位 LB",
+        "大招消耗 100 点元素值、CD 10 秒、键位 RB",
+        "技能1 增加 5 秒 CD",
+        "风场不影响角色自身火焰但继续影响其他火焰，读取角色本身的 Ninja DA",
+        "第三轻击改为按三次触发的三联段，不再单次连放"
+      ],
+      "openItems": [
+        "第三轻击修复后尚未目视确认实机效果，需在重开的编辑器里再试",
+        "编译与 3 项战斗测试已通过"
+      ],
+      "systems": [
+        "AS_Combo_Attack_02_04_Seq",
+        "17_Power_Attack",
+        "DA_Saber 相关资产",
+        "Ninja trace / 火元素",
+        "风场 motor / Ninja DA"
+      ]
+    }
+  ]
+}

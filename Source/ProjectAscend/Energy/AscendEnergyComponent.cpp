@@ -1,4 +1,5 @@
 #include "Energy/AscendEnergyComponent.h"
+#include "Roguelike/Elements/AscendElementResourceComponent.h"
 
 #include "AbilitySystem/Attributes/AscendAttributeSet.h"
 #include "AbilitySystemComponent.h"
@@ -73,6 +74,8 @@ FVector UAscendEnergyComponent::GetAbsorbAnchor() const
 void UAscendEnergyComponent::SetAbsorbing(bool bNewAbsorbing)
 {
 	bAbsorbing = bNewAbsorbing && bCanAbsorbEnergy;
+    if (GetOwner())
+        if (auto* Resources = GetOwner()->FindComponentByClass<UAscendElementResourceComponent>()) { Resources->SetGathering(bAbsorbing); }
 }
 
 void UAscendEnergyComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -84,16 +87,26 @@ void UAscendEnergyComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 
 int32 UAscendEnergyComponent::DropEnergy()
 {
+	const UAscendEnergyProfile* Resolved = ResolveProfile();
+	return bDropsEnergyOnDeath && Resolved ? SpawnEnergyPickup(Resolved->OrbsPerKill) : 0;
+}
+
+bool UAscendEnergyComponent::DropSingleEnergyOrb()
+{
+	return SpawnEnergyPickup(1) == 1;
+}
+
+int32 UAscendEnergyComponent::SpawnEnergyPickup(int32 OrbCount)
+{
 	AActor* Owner = GetOwner();
 	UWorld* World = GetWorld();
 	const UAscendEnergyProfile* Resolved = ResolveProfile();
-	if (!bDropsEnergyOnDeath || !Resolved || !World || !Owner || !Owner->HasAuthority()) { return 0; }
+	if (!Resolved || !World || !Owner || !Owner->HasAuthority()) { return 0; }
 
 	const TSubclassOf<AAscendEnergyOrb> OrbClass = Resolved->OrbClass
 		? Resolved->OrbClass
 		: TSubclassOf<AAscendEnergyOrb>(AAscendEnergyOrb::StaticClass());
-	const int32 OrbCount = FMath::Max(Resolved->OrbsPerKill, 0);
-	if (OrbCount == 0) { return 0; }
+	if (OrbCount <= 0) { return 0; }
 	const float OrbRadius = FMath::Max(Resolved->OrbRadius, 1.f);
 	// Niagara owns the individual particles; one pickup carries the whole kill's energy.
 	FVector Location = Owner->GetActorLocation();
@@ -108,7 +121,7 @@ int32 UAscendEnergyComponent::DropEnergy()
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	AAscendEnergyOrb* Orb = World->SpawnActor<AAscendEnergyOrb>(OrbClass, Location, FRotator::ZeroRotator, SpawnParams);
 	if (!Orb) { return 0; }
-	Orb->InitializeOrb(OrbCount * Resolved->EnergyPerOrb, Resolved);
+	Orb->InitializeOrb(OrbCount * Resolved->EnergyPerOrb, Resolved, OrbCount);
 	UE_LOG(LogTemp, Display, TEXT("[AscendEnergy] %s dropped one actor with %d orb particles worth %.1f energy."),
 		*Owner->GetName(), OrbCount, Orb->GetEnergy());
 	OnEnergyDropped.Broadcast(OrbCount, Orb->GetEnergy());

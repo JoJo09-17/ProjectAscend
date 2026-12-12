@@ -12,6 +12,8 @@ class PROJECTASCEND_API UAscendSaberAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 public:
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+	UPROPERTY(BlueprintReadOnly, Category="Saber|Locomotion") float SaberLocomotionPlayRate = 1.f;
+	UPROPERTY(BlueprintReadOnly, Category="Saber|Locomotion") float SaberCombatPoseBlendTime = .12f;
 	UPROPERTY(BlueprintReadOnly, Category="Saber|Locomotion") float SaberMovementDirection = 0.f;
 	UPROPERTY(BlueprintReadOnly, Category="Saber|Locomotion") bool bSaberShouldMove = false;
 	UPROPERTY(BlueprintReadOnly, Category="Saber|Locomotion") bool bSaberCombatPose = false;

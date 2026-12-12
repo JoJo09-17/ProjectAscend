@@ -16,8 +16,12 @@ class PROJECTASCEND_API UAscendCharacterMovementComponent : public UCharacterMov
 public:
 	UAscendCharacterMovementComponent(const FObjectInitializer& ObjectInitializer);
 
+	virtual float GetMaxSpeed() const override;
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
+	virtual FVector CalcAnimRootMotionVelocity(const FVector& RootMotionDeltaMove, float DeltaSeconds, const FVector& CurrentVelocity) const override;
 	virtual FVector ConstrainInputAcceleration(const FVector& InputAcceleration) const override;
 	virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
 };

@@ -1,0 +1,79 @@
+#include "/Engine/Private/Common.ush"
+Texture2D FireLayer;
+Texture2D Depth;
+Texture2D CustomDepth;
+SamplerState SimSampler;
+Texture2D<uint2> Stencil;
+float4 ClipOrigin;
+float4 ClipU;
+float4 ClipV;
+float4 OutputViewport;
+float4 DepthViewport;
+float4 DepthTransform;
+float AnchorDepth;
+
+uint ID;
+
+float LinearDepth(float d)
+{
+    return d * DepthTransform.x + DepthTransform.y + rcp(d * DepthTransform.z - DepthTransform.w);
+}
+float Occlusion(float2 samplePixel)
+{
+    int3 p = int3(clamp(samplePixel, DepthViewport.xy, DepthViewport.xy + DepthViewport.zw - 1), 0);
+    float sceneZ = LinearDepth(Depth.Load(p).r);
+    bool body = ID != 0 && (Stencil.Load(p) STENCIL_COMPONENT_SWIZZLE) == ID && LinearDepth(CustomDepth.Load(p).r) <= sceneZ + 2;
+    return body ? 0 : smoothstep(AnchorDepth-60, AnchorDepth-30, sceneZ);
+}
+float4 MainPS(float4 pos : SV_Position) : SV_Target0
+{
+    float2 screen = (pos.xy - OutputViewport.xy) / OutputViewport.zw;
+    float2 ndc = screen * float2(2,-2) + float2(-1,1);
+    float2 a = ClipU.xy - ndc * ClipU.w, b = ClipV.xy - ndc * ClipV.w;
+    float2 c = ndc * ClipOrigin.w - ClipOrigin.xy;
+    float det = a.x*b.y - a.y*b.x;
+    if (abs(det)<1e-5) discard;
+    float2 uv = float2(c.x*b.y-c.y*b.x, a.x*c.y-a.y*c.x) / det;
+    if (any(uv<0) || any(uv>1)) discard;
+    // Reconstruct silhouette coverage at output resolution from the current depth frame.
+    float2 depthPos = DepthViewport.xy + screen * DepthViewport.zw - 0.5;
+    float2 base = floor(depthPos);
+    float2 f = frac(depthPos);
+    float visible = 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+    {
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            float2 tap = floor(depthPos + 0.5) + float2(x,y);
+            float2 w = saturate(1 - abs(tap - (base + f)) / 1.5);
+            visible += Occlusion(tap) * w.x * w.y;
+        }
+    }
+    float2 d = abs(depthPos - floor(depthPos + 0.5));
+    float2 weightSum = 1 + (1 - d) / 1.5;
+    visible /= weightSum.x * weightSum.y;
+    // Isolated translucent rendering gives premultiplied radiance and inverse opacity.
+    float4 layer = FireLayer.SampleLevel(SimSampler, screen, 0);
+    return float4(layer.rgb * View.PreExposure, 1 - saturate(layer.a)) * visible;
+}
+
+float4 ViewportPS(float4 pos : SV_Position) : SV_Target0
+{
+    float2 uv = (pos.xy - OutputViewport.xy) / OutputViewport.zw;
+    float4 layer = FireLayer.SampleLevel(SimSampler, uv, 0);
+    return float4(layer.rgb * View.PreExposure, 1 - saturate(layer.a));
+}
+
+Texture2D History;
+float4x4 CurrentToPrevious;
+float2 InvSize;
+float DeviceZ;
+
+float4 ReprojectHistoryPS(float4 pos : SV_Position) : SV_Target0
+{
+    float2 ndc = pos.xy * InvSize * float2(2,-2) + float2(-1,1);
+    float4 clip = mul(float4(ndc, DeviceZ, 1), CurrentToPrevious);
+    float2 uv = clip.xy / max(clip.w, 1e-6) * float2(.5,-.5) + .5;
+    if (clip.w <= 0 || any(uv < 0) || any(uv >= 1)) return float4(0,0,0,1);
+    return History.SampleLevel(SimSampler, uv, 0);
+}

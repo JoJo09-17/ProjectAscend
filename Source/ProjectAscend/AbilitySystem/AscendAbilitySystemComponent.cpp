@@ -1,4 +1,5 @@
 #include "AbilitySystem/AscendAbilitySystemComponent.h"
+#include "Character/Base/AscendCharacterBase.h"
 #include "AbilitySystemInterface.h"
 #include "AscendLogChannels.h"
 #include "Abilities/AscendGameplayAbility.h"
@@ -253,6 +254,7 @@ bool UAscendAbilitySystemComponent::HasPendingConfirm() const
 
 bool UAscendAbilitySystemComponent::IsAbilityInputBlocked() const
 {
+	if (const auto* Hero = Cast<AAscendCharacterBase>(GetAvatarActor()); Hero && Hero->IsStaggered()) { return true; }
 	FGameplayTagContainer TagsToCheck = InputBlockedTags;
 	if (TagsToCheck.IsEmpty())
 	{

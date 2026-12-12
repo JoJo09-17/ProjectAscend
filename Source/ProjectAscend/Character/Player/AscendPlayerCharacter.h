@@ -6,6 +6,7 @@
 
 class USpringArmComponent;
 class UCameraComponent;
+class UAscendPlayer3CComponent;
 
 /**
  * Player-controlled character with a top-down camera and Enhanced Input support.
@@ -22,8 +23,20 @@ public:
 	FORCEINLINE class UCameraComponent* GetTopDownCameraComponent() const { return CameraComponent; }
 	FORCEINLINE class USpringArmComponent* GetCameraBoom() const { return SpringArmComponent; }
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Player Setup", meta=(DisplayPriority="0"))
+	TObjectPtr<class UAscendPlayerCharacterProfile> PlayerProfile;
+	virtual UAscendCharacterProfile* GetResolvedCharacterProfile() const override;
+	virtual bool ApplyCharacterProfile() override;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Roguelike")
+	TObjectPtr<class UAscendBuildComponent> Build;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Roguelike|Scene Elements")
+    TObjectPtr<class UAscendElementResourceComponent> SceneElements;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Magic")
+    TObjectPtr<class UAscendMagicScrollComponent> MagicScrolls;
 
 protected:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Ascend|3C")
+	TObjectPtr<UAscendPlayer3CComponent> Player3C;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<class UInputMappingContext> IMC_Default;

@@ -1,0 +1,18 @@
+#include "/Engine/Public/Platform.ush"
+Texture3D<float4> InputVolume;
+RWTexture2D<float4> OutputPreview;
+uint3 GridSize;
+float PreviewVelocityScale;
+uint PreviewMode;
+
+[numthreads(8, 8, 1)]
+void MainCS(uint3 Id : SV_DispatchThreadID)
+{
+    if (Id.x >= GridSize.x * GridSize.z || Id.y >= GridSize.y) return;
+    uint X = Id.x % GridSize.x;
+    uint Z = Id.x / GridSize.x;
+    float3 V = InputVolume.Load(int4(X, Id.y, Z, 0)).xyz;
+    float3 Color = PreviewMode == 0 ? saturate(0.5 + V / max(PreviewVelocityScale, 1)) :
+        float3(saturate(length(V) / max(PreviewVelocityScale, 1)), 0, 0);
+    OutputPreview[Id.xy] = float4(Color, 1);
+}

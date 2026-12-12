@@ -22,8 +22,8 @@ void UAscendCameraShakePattern::UpdateShakePatternImpl(const FCameraShakePattern
 	const float Alpha = FMath::Clamp(Elapsed / SafeDuration, 0.f, 1.f);
 	// Both envelopes reach exactly zero at the end of the impulse, so the camera never
 	// snaps back from a non-zero offset.
-	const float Envelope = FMath::Pow(1.f - Alpha, FMath::Max(Falloff, 0.1f));
-	const float KickEnvelope = FMath::Pow(1.f - Alpha, FMath::Max(Falloff * 1.6f, 0.1f));
+	const float Envelope = bSustained ? 1.f : FMath::Pow(1.f - Alpha, FMath::Max(Falloff, 0.1f));
+	const float KickEnvelope = bSustained ? 0.f : FMath::Pow(1.f - Alpha, FMath::Max(Falloff * 1.6f, 0.1f));
 	const float Time = Elapsed * Frequency;
 
 	// Decorrelated noise per axis; the multipliers keep the axes from moving in lockstep.
@@ -45,7 +45,7 @@ void UAscendCameraShakePattern::UpdateShakePatternImpl(const FCameraShakePattern
 
 bool UAscendCameraShakePattern::IsFinishedImpl() const
 {
-	return Elapsed >= Duration;
+	return !bSustained && Elapsed >= Duration;
 }
 
 UAscendCombatCameraShake::UAscendCombatCameraShake(const FObjectInitializer& ObjectInitializer)

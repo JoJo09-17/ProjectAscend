@@ -1,0 +1,14 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1",
+  "FriendlyName": "Composition Maker",
+  "Description": "Data-asset driven editor composition workbench.",
+  "Category": "Editor",
+  "CanContainContent": true,
+  "EnabledByDefault": true,
+  "Modules": [
+    {"Name": "AscendComposition", "Type": "Runtime", "LoadingPhase": "Default"},
+    {"Name": "AscendCompositionEditor", "Type": "Editor", "LoadingPhase": "Default"}
+  ]
+}

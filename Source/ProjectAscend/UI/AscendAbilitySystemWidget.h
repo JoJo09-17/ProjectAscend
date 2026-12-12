@@ -9,6 +9,8 @@
 #include "AscendAbilitySystemWidget.generated.h"
 
 class UAscendAbilitySystemComponent;
+class UAscendElementAffinityWidget;
+class UAscendCombatHUDWidget;
 
 /**
  * User widget that listens directly to an ASC and forwards attribute or slot updates to Blueprint.
@@ -42,6 +44,15 @@ public:
 	float GetAttackSpeed() const;
 
 protected:
+	/** Main HUD opt-in. Its native overlay owns all combat presentation, including affinity. */
+	UPROPERTY(EditDefaultsOnly, Category="Ascend|UI|HUD")
+	bool bUseCombatHUD = false;
+	/** Enable on the player MainHUD only, never on enemy world health bars. */
+	UPROPERTY(EditDefaultsOnly, Category="Ascend|UI|Elements")
+	bool bShowElementAffinity = false;
+	UPROPERTY(EditDefaultsOnly, Category="Ascend|UI|Elements")
+	FVector2D ElementAffinityPosition = FVector2D(24.f, 160.f);
+	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Ascend|UI")
@@ -79,6 +90,10 @@ private:
 
 	float GetSafePercentage(float CurrentValue, float MaxValue) const;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UAscendCombatHUDWidget> CombatHUDWidget;
+	UPROPERTY(Transient)
+	TObjectPtr<UAscendElementAffinityWidget> ElementAffinityWidget;
 	TWeakObjectPtr<UAscendAbilitySystemComponent> AbilitySystemComponent;
 	FDelegateHandle HealthChangedHandle;
 	FDelegateHandle MaxHealthChangedHandle;

@@ -14,7 +14,9 @@ report={'sequences':[],'rates':[],'status':'pending'}
 cache={}
 
 def attack_signature():
-    return {'light':[m.get_path_name() for m in profile.get_editor_property('ranged_light_montages')],
+    return {'light':[profile.get_ranged_stage(False,i).montage.get_path_name() for i in range(profile.get_ranged_stage_count(False))],
+            'heavy_stages':[profile.get_ranged_stage(True,i).montage.get_path_name() for i in range(profile.get_ranged_stage_count(True))],
+            'stage_settings':[str(s) for s in list(profile.ranged_light_stages)+list(profile.ranged_heavy_stages)],
             'heavy':profile.get_editor_property('ranged_heavy_montage').get_path_name(),
             'attack_speed':profile.get_editor_property('attack_speed_multiplier'),
             'heavy_pierces':profile.get_editor_property('ranged_heavy_attack').get_editor_property('pierce_enemies'),

@@ -33,6 +33,7 @@ public class ProjectAscend : ModuleRules
 				"NavigationSystem",
 				"DataRegistry",
 				"Niagara",
+				"NiagaraAnimNotifies",
 				"ProceduralMeshComponent",
 				"EnhancedInput",
 				"NetCore",
@@ -40,6 +41,8 @@ public class ProjectAscend : ModuleRules
 				"Slate",
 				"SlateCore",
 				"MotionWarping",
+				"AscendWind",
+				"AscendSlimeGPU",
 				"StructUtils",
 			}
 		);
@@ -48,6 +51,9 @@ public class ProjectAscend : ModuleRules
 			new string[] {
 				"InputCore",
 				"RenderCore",
+				"RHI",
+				"MeshDescription",
+				"StaticMeshDescription",
 				"FluidNinjaCpp",
 				"DeveloperSettings",
 				"Projects",
@@ -62,7 +68,7 @@ public class ProjectAscend : ModuleRules
 		);
 		if (Target.bBuildEditor)
 		{
-			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "EditorSubsystem", "AnimGraph", "BlueprintGraph", "AnimationBlueprintLibrary", "NiagaraEditor" });
+			PrivateDependencyModuleNames.AddRange(new string[] { "ImageCore", "ToolMenus", "UnrealEd", "EditorSubsystem", "AnimGraph", "BlueprintGraph", "AnimationBlueprintLibrary", "NiagaraEditor", "PhysicsUtilities", "AssetTools" });
 		}
 	}
 }

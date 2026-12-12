@@ -26,7 +26,7 @@ public:
 	AAscendEnergyOrb();
 	virtual void Tick(float DeltaSeconds) override;
 	/** Applies the profile's looks and amount. Call right after spawning. */
-	void InitializeOrb(float InEnergy, const UAscendEnergyProfile* Profile);
+	void InitializeOrb(float InEnergy, const UAscendEnergyProfile* Profile, int32 SpawnCountOverride = INDEX_NONE);
 	/** True when the orb is drawn by Niagara rather than by the sphere mesh. */
 	UFUNCTION(BlueprintPure, Category="Energy") bool UsesNiagaraVisual() const;
 	/**

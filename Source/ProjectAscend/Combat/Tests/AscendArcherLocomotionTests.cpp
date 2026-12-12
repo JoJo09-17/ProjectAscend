@@ -19,7 +19,7 @@ bool FAscendArcherLocomotionTest::RunTest(const FString&)
 {
 	auto* SavedProfile = LoadObject<UAscendMeleeProfile>(nullptr, TEXT("/Game/Combat/Melee/Profiles/DA_Archer_Manny.DA_Archer_Manny"));
 	auto* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
-	if (!SavedProfile || !Mesh || !SavedProfile->LocomotionAnimClass || SavedProfile->CombatMovement.RunStart.Num()!=9 || SavedProfile->RangedLightMontages.Num()!=4)
+	if (!SavedProfile || !Mesh || !SavedProfile->LocomotionAnimClass || SavedProfile->CombatMovement.RunStart.Num()!=9 || SavedProfile->GetRangedStageCount(false)!=4)
 	{
 		AddError(TEXT("Archer state assets are missing")); return false;
 	}
@@ -74,7 +74,7 @@ bool FAscendArcherLocomotionTest::RunTest(const FString&)
 		TestFalse(TEXT("Shooting cancels locomotion transition"),Anim->IsPlayingSlotAnimation(Profile->CombatMovement.WalkStart[2],TEXT("ArcherLocomotionSlot")));
 		for (int32 Stage=0; Stage<4; ++Stage)
 		{
-			auto* Attack=Profile->RangedLightMontages[Stage].Get();
+			auto* Attack=Profile->GetRangedStage(false,Stage).Montage.Get();
 			TestTrue(TEXT("All four ranged combo assets still play"),Anim->Montage_IsPlaying(Attack));
 			TestTrue(TEXT("Ranged attacks retain movement lock across combo transitions"),Character->MeleeCombat->IsAttackMovementLocked());
 			TestTrue(TEXT("Attack speed still drives montage rate"),FMath::IsNearlyEqual(Anim->Montage_GetPlayRate(Attack),Character->GetCombatAttackSpeed(),.001f));

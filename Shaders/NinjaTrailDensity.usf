@@ -1,0 +1,11 @@
+#include "/Engine/Public/Platform.ush"
+float4 Segment;
+float4 Brush; // radius, density, reciprocal target width and height
+float4 MainPS(float4 pos : SV_Position) : SV_Target0
+{
+    float2 uv = pos.xy * Brush.zw;
+    float2 axis = Segment.zw - Segment.xy;
+    float t = saturate(dot(uv - Segment.xy, axis) / max(dot(axis, axis), 1.e-10));
+    float distance = length(uv - Segment.xy - t * axis);
+    return float4(0, 0, Brush.y * (1 - smoothstep(0, Brush.x, distance)), 0);
+}

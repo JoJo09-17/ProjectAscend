@@ -1,0 +1,10 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1",
+  "FriendlyName": "Ascend Slime GPU",
+  "Description": "GPU resident slime simulation and marching-cubes rendering.",
+  "Category": "Rendering",
+  "CanContainContent": false,
+  "Modules": [{ "Name": "AscendSlimeGPU", "Type": "Runtime", "LoadingPhase": "PostConfigInit" }]
+}

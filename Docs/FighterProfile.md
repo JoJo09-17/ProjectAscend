@@ -1,5 +1,22 @@
 # Fighter 主角职业（Fighter_Animations）
 
+## 2026-11-02：当前角色的 3C 配置
+
+当前 `BP_AscendFighter` 使用 `DA_Player_Fighter` 和 MuscularHornedGirl 目录下的 `DA_Fighter_MuscularHornedGirl`；下文 Manny 路径是原始资源记录，不能用旧初始化脚本覆盖当前角色。新调节入口为 `Scripts/SetupFighter3C.py`。
+
+- 四段轻击沿用双手检测；四段重击按动画分别检测右脚、左脚、双脚、双脚。每段仍共享一次命中去重，双脚接触不会翻倍伤害。原伤害和播放倍率保留。
+- 伤害 Notify 按当前重定向动画采样重新定位，连招衔接在伤害结束后开放。提前输入保留一条缓存，窗口内立即衔接，连续阶段保持同一个能力和移动锁。
+- 每段通过 `DodgeCancelTime` 配置普通攻击的闪避取消时点，当前拳师轻重击均为 0。默认 -1 保留其他配置原有策略，职业技能仍遵守技能 DA 的取消规则。
+- 每段通过 `MovementRecoveryTime` 配置移动收招。第四段重踢在落地后开放，避免空中直接切回跑步。移动不会抢走已缓存的下一段攻击。
+- 近战追击从当前配置的 800 cm / 0.1 s 调为 300 cm / 0.16 s，停距 110 cm，并考虑双方胶囊半径。贴身不反向推开；取消、受击、死亡、切换角色时清理位移源和恢复计时器。
+- 独立 `DA_Player3C_Fighter` 使用更紧的镜头跟随和较小的目标偏移；角色镜头臂长 1250 cm，起步加速度 3000、刹停减速度 2400。原闪避位移和 2.2 倍动画播放率保持同步。
+
+动画检查记录在 `Saved/FighterMotion3CBefore.json`：41 段移动/闪避动画，每段 9 个组件空间采样，循环首尾无水平跳变，脚与 IK 目标匹配。本轮没有改动导入的骨骼轨迹。
+
+验证入口：`Ascend.Combat.Fighter.CurrentRole3C` 覆盖当前模型的 16 种轻重混合连招、提前/窗口/快速输入、停止输入、移动收招、取消、技能接管、受击和死亡；`Scripts/VerifyFighter3CPIE.py` 在独立存档的图形 PIE 中检查真实角色、输入、踢击命中和镜头。脚本验证不等同于真人持手柄确认手感。
+
+2026-09-21：首个技能使用 Combo_04，RT / R 触发，第三段连按 X 维持冲拳；独立 DA、逐拳伤害和镜头/手柄反馈见 [FighterRushSkill.md](FighterRushSkill.md)。普通轻重混合连招配置保留。
+
 Fighter 是**第二个可玩职业**（拳套近战，无武器），与 Saber、Archer 共用同一套战斗与移动框架。角色蓝图是 `/Game/Blueprints/BP_AscendFighter`，档案是 `/Game/Combat/Melee/Profiles/DA_Fighter_Manny`，两者都从现有主角蓝图与档案派生，切换职业只需换角色蓝图。
 
 ## 资源与重定向

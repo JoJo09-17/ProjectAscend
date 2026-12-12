@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "FluidNinjaFlipAppearance.h"
 #include "FluidNinjaWaterPreset.generated.h"
 
 // UV y grows downwards. This is a side-view volume-fraction grid, not a height field.
@@ -9,6 +10,15 @@ class FLUIDNINJACPP_API UFluidNinjaWaterPreset : public UDataAsset
 {
     GENERATED_BODY()
 public:
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP|Canvas") TObjectPtr<class UMaterialInterface> CanvasMaterial;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP|Canvas") TObjectPtr<class UFluidNinjaPresetAsset> CanvasPreset;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP|Surface") EFluidNinjaFlipLook FlipLook = EFluidNinjaFlipLook::Mint;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP|Surface") bool bFlipHeldFrames = false;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP|Surface") FFluidNinjaFlipControls FlipSurface;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP|Surface") TMap<FString,FColor> AzureColors = { {TEXT("shadow"), FColor(0,157,255)}, {TEXT("body"), FColor(83,204,255)}, {TEXT("rim"), FColor(177,237,255)}, {TEXT("highlight"), FColor(255,255,255)}, {TEXT("core"), FColor(255,255,255)}, {TEXT("glow"), FColor(59,171,255)}, {TEXT("speed"), FColor(255,255,255)} };
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP|Surface") TMap<FString,FColor> MintColors = { {TEXT("shadow"), FColor(4,163,169)}, {TEXT("body"), FColor(65,232,236)}, {TEXT("rim"), FColor(190,255,250)}, {TEXT("highlight"), FColor(251,255,254)}, {TEXT("glow"), FColor(141,251,238)} };
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP", meta=(ClampMin="0", ClampMax="1")) float FlipBlend = 0.96f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="FLIP", meta=(ClampMin="0.05", Units="s")) float FlipParticleLifetime = 1.f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grid", meta=(ClampMin="16", ClampMax="256")) int32 GridWidth = 96;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grid", meta=(ClampMin="16", ClampMax="256")) int32 GridHeight = 96;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Grid", meta=(ClampMin="0.1")) float DomainWidthMeters = 2;

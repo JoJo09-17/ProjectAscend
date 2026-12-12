@@ -12,6 +12,22 @@
 	],
 	"Plugins": [
 		{
+			"Name": "CascadeToNiagaraConverter",
+			"Enabled": true
+		},
+		{
+			"Name": "AscendWind",
+			"Enabled": true
+		},
+		{
+			"Name": "AscendSlimeGPU",
+			"Enabled": true
+		},
+		{
+			"Name": "AscendComposition",
+			"Enabled": true
+		},
+		{
 			"Name": "FluidNinjaCpp",
 			"Enabled": true
 		},

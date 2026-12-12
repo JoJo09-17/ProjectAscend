@@ -20,6 +20,21 @@ class PROJECTASCEND_API UAscendEnergyEditorLibrary : public UBlueprintFunctionLi
 {
 	GENERATED_BODY()
 public:
+#if WITH_EDITOR
+    /** Author variants without touching the shared fire arrow or vortex. */
+    UFUNCTION(BlueprintCallable, Category="Ascend|Energy|Editor")
+    static bool ConfigureBlastStepTrail(UNiagaraSystem* Copy);
+    UFUNCTION(BlueprintCallable, Category="Ascend|Energy|Editor")
+    static bool ConfigureBlastRing(UNiagaraSystem* Copy, int32 Count, float Radius, float Tube, float Strength, float Lifetime);
+
+    /** Replace the burst on a copy of the impact system with the flight system and capture its world-space trail emitter. */
+    UFUNCTION(BlueprintCallable, Category="Ascend|Energy|Editor")
+    static bool ConfigureArrowCanvasEmitters(UNiagaraSystem* ImpactCopy, UNiagaraSystem* FlightSystem, FName TrailEmitter);
+#endif
+	/** Keep particle placement at the attached component by disabling mesh-location modules. */
+	UFUNCTION(BlueprintCallable, Category="Ascend|Energy|Editor")
+	static int32 UseComponentOriginForMeshLocation(UNiagaraSystem* System);
+
 	/** Fork the projectile's capture projection into the player's canvas coordinate frame. */
 	UFUNCTION(BlueprintCallable, Category="Ascend|Energy|Editor")
 	static bool ConfigureProjectileCanvasCapture(UNiagaraSystem* System);

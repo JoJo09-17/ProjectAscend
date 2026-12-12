@@ -1,0 +1,86 @@
+#include "/Engine/Public/Platform.ush"
+// Ninja's painter is signed RG velocity with density in BA. Preserve its identity
+// and all density writes; the C++ pass copies this result back before composite.
+struct FWindMotor
+{
+    float4 PositionRadius;
+    float4 DirectionStrength;
+    float4 BoxExtentType;
+    float4 AxisX;
+    float4 AxisY;
+    float4 AxisZ;
+    float4 ShapeAndFalloff;
+};
+
+#include "/AscendWind/Private/WindWave.ush"
+
+Texture2D<float4> InputPainter;
+RWTexture2D<float4> OutputPainter;
+StructuredBuffer<FWindMotor> Motors;
+int2 PainterSize;
+float3 CanvasOrigin;
+float3 CanvasAxisU;
+float3 CanvasAxisV;
+float DeltaSeconds;
+float VelocityScale;
+uint MotorCount;
+
+float MotorWeight(FWindMotor M, float3 P)
+{
+    float3 D = P - M.PositionRadius.xyz;
+    if (M.ShapeAndFalloff.z > 0.5)
+    {
+        float3 Previous = float3(M.AxisX.w, M.AxisY.w, M.AxisZ.w);
+        float3 Segment = M.PositionRadius.xyz - Previous;
+        float T = saturate(dot(P - Previous, Segment) / max(dot(Segment, Segment), 1e-5));
+        D = P - (Previous + Segment * T);
+    }
+    float Edge;
+    if (M.ShapeAndFalloff.x < 0.5)
+    {
+        Edge = length(D) / max(M.PositionRadius.w, 1);
+    }
+    else
+    {
+        float3 Q = float3(dot(D, M.AxisX.xyz), dot(D, M.AxisY.xyz), dot(D, M.AxisZ.xyz));
+        Edge = max(max(abs(Q.x) / max(M.BoxExtentType.x, 1), abs(Q.y) / max(M.BoxExtentType.y, 1)),
+            abs(Q.z) / max(M.BoxExtentType.z, 1));
+    }
+    return saturate((1 - Edge) / max(M.ShapeAndFalloff.y, 0.001));
+}
+
+[numthreads(8, 8, 1)]
+void MainCS(uint3 Id : SV_DispatchThreadID)
+{
+    if (any(Id.xy >= uint2(PainterSize))) return;
+    float2 UV = (float2(Id.xy) + 0.5) / float2(PainterSize);
+    float3 P = CanvasOrigin + UV.x * CanvasAxisU + UV.y * CanvasAxisV;
+    float3 U = normalize(CanvasAxisU);
+    float3 V = normalize(CanvasAxisV);
+    float4 Painter = InputPainter.Load(int3(Id.xy, 0));
+    float2 Wind = 0;
+    [loop] for (uint I = 0; I < MotorCount; ++I)
+    {
+        FWindMotor M = Motors[I];
+        float Weight = MotorWeight(M, P);
+        if (Weight <= 0) continue;
+        uint Type = (uint)M.BoxExtentType.w;
+        if (Type == 3)
+        {
+            Weight *= saturate(1 + M.ShapeAndFalloff.w);
+            Painter.rg *= 1 - Weight;
+            Wind *= 1 - Weight;
+            continue;
+        }
+        float3 D = P - M.PositionRadius.xyz;
+        float3 Force = 0;
+        if (Type == 0) Force = M.DirectionStrength.xyz;
+        else if (Type == 1) Force = normalize(D + float3(1e-5, 0, 0)) * M.DirectionStrength.w;
+        else if (Type == 2) Force = normalize(cross(M.AxisX.xyz, D) + float3(1e-5, 0, 0)) * M.DirectionStrength.w;
+        if (Type == 4) Force = AscendWaveVelocity(M, P) * M.DirectionStrength.w;
+        else if (M.ShapeAndFalloff.z > 0.5) Force *= M.ShapeAndFalloff.w;
+        else Force += float3(M.AxisX.w, M.AxisY.w, M.AxisZ.w);
+        Wind += float2(dot(Force, U), dot(Force, V)) * Weight * DeltaSeconds * VelocityScale;
+    }
+    OutputPainter[Id.xy] = float4(Painter.rg + Wind, Painter.ba);
+}

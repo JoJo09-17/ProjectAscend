@@ -1,4 +1,6 @@
 #include "FluidNinjaCppComponent.h"
+#include "FluidNinjaTraceQuery.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "FluidNinjaCppActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -96,9 +98,11 @@ void UFluidNinjaCppComponent::CreateDynamicMaterialInstances()
 
 void UFluidNinjaCppComponent::SetAdditionalFluidsimParams()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(FluidNinja_SetAdditionalFluidsimParams);
+    CSV_SCOPED_TIMING_STAT(FluidNinjaOptimization, SetAdditionalFluidsimParamsMs);
     if (!MI_CompositeAndGradient || !MI_Divergence) return;
     auto S = [this](const TCHAR* Name, double Value) { MI_CompositeAndGradient->SetScalarParameterValue(Name, Value); };
-    FVector Motion = TraceMeshComponent ? TraceMeshComponent->GetComponentQuat().UnrotateVector((TraceMeshParentPos - TraceMeshParentLastPos) * (-0.2 * VeloFromSimAreaMotion)) : FVector::ZeroVector;
+    const FVector Motion = bFollowCanvasMovement && TraceMeshComponent ? TraceMeshComponent->GetComponentQuat().UnrotateVector((TraceMeshParentPos - TraceMeshParentLastPos) * (-0.2 * VeloFromSimAreaMotion)) : FVector::ZeroVector;
     S(TEXT("VeloFromBrushMotion"), VeloFromBrushMotion); S(TEXT("FlowFeedback"), FlowFeedback);
     S(TEXT("VeloOffsetX"), VeloOffsetX + Motion.X); S(TEXT("VeloOffsetY"), VeloOffsetY - Motion.Y);
     S(TEXT("VeloStrength"), VeloStrength); S(TEXT("VeloAmpNoise"), VeloAmpNoise);
@@ -146,7 +150,7 @@ void UFluidNinjaCppComponent::UpdateRaymarchLighting()
         Facing = -FVector::DotProduct(TraceMeshComponent->GetUpVector(), (Position - Camera->GetCameraLocation()).GetSafeNormal(0.0001));
 }
 
-void UFluidNinjaCppComponent::CreateOutputMaterials()
+void UFluidNinjaCppComponent::CreateOutputMaterials(bool bReinitializeNiagara)
 {
     auto Create = [this](const TArray<UMaterialInterface*>& List, int32 Index, bool Secondary) -> UMaterialInstanceDynamic*
     {
@@ -226,7 +230,7 @@ void UFluidNinjaCppComponent::CreateOutputMaterials()
                     if (!LWCSupport || !LWCAvoidNiagaraWarnings) N->SetVectorParameter(TEXT("TraceMeshPos"), TraceMeshComponent->GetComponentLocation());
                     if (LWCSupport) N->SetVariablePosition(TEXT("TraceMeshPosDouble"), TraceMeshComponent->GetComponentLocation());
                 }
-                if (ForceMaxSamplingFPS_ToNiagara) { N->SetForceSolo(true); N->SetComponentTickInterval(1.f / FMath::Max(1, MaxSamplingFPS)); N->ReinitializeSystem(); }
+                if (ForceMaxSamplingFPS_ToNiagara) { N->SetForceSolo(true); N->SetComponentTickInterval(1.f / FMath::Max(1, MaxSamplingFPS)); if (bReinitializeNiagara) N->ReinitializeSystem(); }
             }
         }
     }

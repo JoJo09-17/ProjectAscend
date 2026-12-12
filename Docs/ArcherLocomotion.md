@@ -1,5 +1,11 @@
 # Archer 移动状态
 
+弓手的起步、急停姿势可以直接接拉弓。摇杆反向时保留移动状态，朝向按照角色移动组件的 Rotation Rate 过渡。蓄力循环为 1.6 秒，松手、闪避取消和出箭仍使用各自的输入与通知窗口。AzureDemonGirl 的起停混合、闪避混合和松弦 Montage 参数在 `Scripts/SetupArcherTransitions.py` 中配置。
+
+玩家弓手 AzureDemonGirl 的地面闪避使用原包 `06_Dodge/02_Dodge_Combat` 的八向持弓动作。推住方向按手柄 B，按起步时的朝向选择前、后、左右或斜向动作。动画已转为原地，胶囊由闪避位移驱动。速度、位移时长、动画速率和方向槽均在 `DA_Archer_AzureDemonGirl → Dodge` 中调整。
+
+闪避位移完成后，松杆使用原动作的落地收势，播放速度逐步过渡到 `RecoveryPlayRate`。有移动输入时，`MoveRecovery` 按相同方向索引接入 `06_Dodge_Combat_to_Run` 的后半段，接跑和冲刺共用这一落脚动作。松杆会淡出接跑姿势，拉弓可以接管已结束位移的收招。
+
 Archer 使用购买资源包 `/Game/ArtAsset/Animations/Archer/Animation/Sequence` 的普通与战斗动作，通过现有 `RTG_Archer_Manny` 重定向到项目 Manny。资源位于 `/Game/Combat/Ranged/Locomotion`。
 
 - `ABP_Archer_Manny`：独立弓箭手动画蓝图，保留射箭、近战、受击 Slot 与脚部 IK。
@@ -21,6 +27,6 @@ Archer 使用购买资源包 `/Game/ArtAsset/Animations/Archer/Animation/Sequenc
 
 `SetupArcherStates.py` 生成并配置资产，手动修改后不要重跑覆盖。`VerifyArcherStates.py` 检查全部序列九个时点的脚部 IK、DA 资源和现有射箭配置。
 
-普攻第三段已试配为后撤：`DA_Archer_Manny → RangedLightMontages` 下标 2 指向 `AM_Manny_Archer_Combo_05_03_Backward`。其序列 `Manny_Archer_AS_Combo_Attack_05_03_Backward_Seq` 只反转水平 root 位移，保留原动作姿态、朝向、垂直运动、时长、Notify 和混合配置；原版动画和 Montage 保留。恢复前移时将第三项改回 `AM_Manny_Archer_Combo_05_03`。`SetupArcherBackwardAttack.py` 可重复配置，不会再次反转已生成的序列；重新运行完整 `SetupArcherAnimations.py` 会恢复原始攻击配置。
+普攻第三段已试配为后撤：`DA_Archer_Manny → Archer / Combo / Ranged Light Stages` 下标 2 指向 `AM_Manny_Archer_Combo_05_03_Backward`。其序列 `Manny_Archer_AS_Combo_Attack_05_03_Backward_Seq` 只反转水平 root 位移，保留原动作姿态、朝向、垂直运动、时长、Notify 和混合配置；原版动画和 Montage 保留。恢复前移时将第三项改回 `AM_Manny_Archer_Combo_05_03`。`SetupArcherBackwardAttack.py` 可重复配置，不会再次反转已生成的序列；重新运行完整 `SetupArcherAnimations.py` 会恢复原始攻击配置。
 
 2026-09-15：Editor 模块和动画蓝图编译通过；110 个序列检查通过，脚部 IK 最大位置误差 0.672 cm、旋转误差 0.374°。四项 `Ascend.Combat` 回归通过；新增覆盖 Archer 生成时应用动画类、两套 27 样本 BlendSpace、起停覆盖、四段射箭连招、攻速、攻击移动锁、普通攻击闪避取消、重击取消规则、空中与落地姿态保持，同时验证原有 Saber、近战碰撞和敌人受击。报告 `Saved/ArcherStatesVerification.json`，日志 `Saved/Logs/ArcherStatesCombatTests.log`。PIE 视觉表现与手感仍需实机确认。
